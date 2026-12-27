@@ -1,24 +1,20 @@
+import { randomUUID } from "node:crypto";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import { type SQL, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import {
-	type AnyPgColumn,
-	bigint,
-	boolean,
+	type AnySQLiteColumn,
 	check,
 	customType,
-	doublePrecision,
 	foreignKey,
 	index,
 	integer,
-	jsonb,
-	pgTable,
 	primaryKey,
+	real,
+	sqliteTable,
 	text,
-	timestamp,
 	unique,
 	uniqueIndex,
-	uuid,
-} from "drizzle-orm/pg-core";
+} from "drizzle-orm/sqlite-core";
 import type { ToolChoice } from "./accounts/account-store.ts";
 import type { Language } from "./box/box.ts";
 import type { FileChange, Settings } from "./plugin.ts";
@@ -27,29 +23,30 @@ import type { Origin } from "./tools.ts";
 // Every table of the database. After a change here: npm run db:generate, then look through the new file in migrations/.
 // Column names are the names of the fields.
 
-/** Postgres text cannot hold NUL, which tool output can contain. */
+/** The functions of SQLite read a text only up to its first NUL, which tool output can contain. */
 export const nul = (value: string) => value.replaceAll("\0", "");
 export const cleanJson = (value: unknown) => JSON.stringify(value, (_key, v) => (typeof v === "string" ? nul(v) : v));
 
-/** Not jsonb, which reorders keys: history that is sent again must match byte for byte. */
+/** Kept as it was written: history that is sent again must match byte for byte. */
 const json = <T>() =>
-	customType<{ data: T; driverData: string }>({ dataType: () => "json", toDriver: cleanJson })().$type<T>();
-/** Ids stay far below 2^53. */
-const big = () => bigint({ mode: "number" });
-const id = () => big().primaryKey().generatedAlwaysAsIdentity();
-const time = () => timestamp({ withTimezone: true });
-const now = () => time().notNull().defaultNow();
-/** What a text is found by: its words without accents, made by functions in the first migration. */
-const words = (from: SQL) =>
-	text()
-		.array()
-		.generatedAlwaysAs(() => from);
-const oneOf = (name: string, column: AnyPgColumn, values: readonly string[]) =>
+	customType<{ data: T; driverData: string }>({
+		dataType: () => "text",
+		toDriver: cleanJson,
+		fromDriver: (value) => JSON.parse(value),
+	})().$type<T>();
+/** Never given out twice, also after the newest is deleted: people quote them. */
+const id = () => integer().primaryKey({ autoIncrement: true });
+const flag = () => integer({ mode: "boolean" });
+/** In milliseconds, as in JavaScript. */
+const time = () => integer({ mode: "timestamp_ms" });
+export const NOW = sql`(cast(round(unixepoch('subsec') * 1000) as integer))`;
+const now = () => time().notNull().default(NOW);
+const oneOf = (name: string, column: AnySQLiteColumn, values: readonly string[]) =>
 	check(name, sql`${column} in (${sql.raw(values.map((v) => `'${v}'`).join(", "))})`);
 
 // Conversations
 
-export const threads = pgTable(
+export const threads = sqliteTable(
 	"threads",
 	{
 		id: text().primaryKey(),
@@ -59,7 +56,7 @@ export const threads = pgTable(
 		/** A new one starts after a compaction or a reset; older ones are kept. */
 		epoch: integer().notNull().default(0),
 		/** Stopped on purpose: do not resume until the next message. */
-		halted: boolean().notNull().default(false),
+		halted: flag().notNull().default(false),
 		/** Restarts in a row that found this thread unfinished. */
 		resumes: integer().notNull().default(0),
 		created_at: now(),
@@ -69,7 +66,7 @@ export const threads = pgTable(
 
 const INBOX_STATE = ["queued", "done", "cancelled"] as const;
 /** Received, and not or no longer waiting for its turn. */
-export const inbox = pgTable(
+export const inbox = sqliteTable(
 	"inbox",
 	{
 		id: id(),
@@ -79,7 +76,6 @@ export const inbox = pgTable(
 		text: text().notNull(),
 		origin: text().$type<Origin>().notNull().default("owner"),
 		state: text({ enum: INBOX_STATE }).notNull().default("queued"),
-		words: words(sql`words(text)`).notNull(),
 		created_at: now(),
 	},
 	(t) => [
@@ -91,8 +87,12 @@ export const inbox = pgTable(
 	],
 );
 
+/** A final answer of the model, as opposed to its steps, texts of the app and messages of others. */
+export const isAnswer = (m: { origin: AnySQLiteColumn; payload: AnySQLiteColumn }) =>
+	sql`${m.origin} is null and ${m.payload}->>'role' = 'assistant' and ${m.payload}->>'stopReason' = 'stop'`;
+
 const MESSAGES_DELIVERY = ["pending", "sent"] as const;
-export const messages = pgTable(
+export const messages = sqliteTable(
 	"messages",
 	{
 		id: id(),
@@ -102,11 +102,7 @@ export const messages = pgTable(
 		delivery: text({ enum: MESSAGES_DELIVERY }),
 		/** Whose message it is; notice and summary: written by the app; null: by the model or a tool. */
 		origin: text(),
-		inbox_id: big(),
-		/** Only of final answers: what tools returned was written by others and is long. */
-		answer_words: words(sql`case
-			when origin is null and payload->>'role' = 'assistant' and payload->>'stopReason' = 'stop' then answer_words(payload)
-		end`),
+		inbox_id: integer(),
 		created_at: now(),
 	},
 	(t) => [
@@ -116,16 +112,19 @@ export const messages = pgTable(
 		index("messages_context").on(t.thread_id, t.epoch, t.id),
 		index("messages_thread").on(t.thread_id, t.id),
 		index("messages_undelivered").on(t.id).where(sql`${t.delivery} = 'pending'`),
-		index("messages_answers").on(t.thread_id, t.id).where(sql`${t.answer_words} is not null`),
+		/** The search for old chats looks for these. */
+		index("messages_answers").on(t.thread_id, t.id).where(isAnswer(t)),
 	],
 );
 
 const APPROVALS_KIND = ["write", "confirm"] as const;
 const APPROVALS_STATE = ["pending", "approved", "denied", "executing", "done", "failed", "cancelled"] as const;
-export const approvals = pgTable(
+export const approvals = sqliteTable(
 	"approvals",
 	{
-		id: uuid().primaryKey().defaultRandom(),
+		id: text()
+			.primaryKey()
+			.$defaultFn(() => randomUUID()),
 		thread_id: text().notNull(),
 		/** write: runs a tool once approved. confirm: a question from a service whose call is still open. */
 		kind: text({ enum: APPROVALS_KIND }).notNull().default("write"),
@@ -135,7 +134,7 @@ export const approvals = pgTable(
 		preview: text().notNull(),
 		state: text({ enum: APPROVALS_STATE }).notNull().default("pending"),
 		/** Its result is in the conversation. */
-		settled: boolean().notNull().default(false),
+		settled: flag().notNull().default(false),
 		card_ref: text(),
 		created_at: now(),
 		decided_at: time(),
@@ -151,36 +150,36 @@ export const approvals = pgTable(
 
 // Accounts
 
-export const accounts = pgTable("accounts", {
+export const accounts = sqliteTable("accounts", {
 	/** The plugin, and for every further account a short name: slack, slack-work. Never changes. */
 	id: text().primaryKey(),
 	plugin: text().notNull(),
 	title: text().notNull(),
 	/** Never a secret: those are in files. */
-	settings: jsonb().$type<Settings>().notNull().default({}),
+	settings: json<Settings>().notNull().default({}),
 	/** Of the shape of the settings. */
 	version: integer().notNull().default(1),
-	enabled: boolean().notNull().default(true),
+	enabled: flag().notNull().default(true),
 	/** Its news is watched all the time. */
-	following: boolean().notNull().default(false),
+	following: flag().notNull().default(false),
 	/** What the owner decided, by the service's own names of its tools. */
-	tools: jsonb().$type<Record<string, ToolChoice>>().notNull().default({}),
+	tools: json<Record<string, ToolChoice>>().notNull().default({}),
 	created_at: now(),
 	/** When anything changed that the open account depends on. */
 	updated_at: now(),
 });
 
 /** What the core remembers about an account, such as how far it has read. */
-export const accountState = pgTable(
+export const accountState = sqliteTable(
 	"account_state",
-	{ account: text().notNull(), key: text().notNull(), value: jsonb().$type<unknown>().notNull() },
+	{ account: text().notNull(), key: text().notNull(), value: json<unknown>().notNull() },
 	(t) => [primaryKey({ name: "account_state_pkey", columns: [t.account, t.key] })],
 );
 
 // What others want from the owner
 
 /** A piece of work. */
-export const topics = pgTable(
+export const topics = sqliteTable(
 	"topics",
 	{
 		id: id(),
@@ -189,20 +188,20 @@ export const topics = pgTable(
 		title: text().notNull(),
 		about: text().notNull().default(""),
 		home: text(),
-		closed: boolean().notNull().default(false),
+		closed: flag().notNull().default(false),
 		active_at: now(),
 	},
 	(t) => [unique("topics_fixed_key").on(t.fixed), unique("topics_home_key").on(t.home)],
 );
 
 /** Pull requests, issues and the like that belong to a topic. */
-export const topicRefs = pgTable("topic_refs", { ref: text().primaryKey(), topic_id: big().notNull() }, (t) => [
+export const topicRefs = sqliteTable("topic_refs", { ref: text().primaryKey(), topic_id: integer().notNull() }, (t) => [
 	foreignKey({ name: "topic_refs_topic_id_fkey", columns: [t.topic_id], foreignColumns: [topics.id] }),
 ]);
 
 const PLACES_KIND = ["dm", "group", "channel"] as const;
 /** A conversation in an inbox, and how far it has been read. */
-export const places = pgTable(
+export const places = sqliteTable(
 	"places",
 	{
 		key: text().primaryKey(),
@@ -211,7 +210,7 @@ export const places = pgTable(
 		channel: text().notNull(),
 		thread_ts: text(),
 		kind: text({ enum: PLACES_KIND }).notNull(),
-		topic_id: big(),
+		topic_id: integer(),
 		handled_ts: text().notNull(),
 		latest_ts: text().notNull(),
 		dirty_at: time(),
@@ -226,11 +225,11 @@ const ITEMS_KIND = ["review", "ops", "question", "note"] as const;
 const ITEMS_STATE = ["open", "done", "dropped"] as const;
 const ITEMS_WAITS_ON = ["owner", "them"] as const;
 /** A request, or a note about something said. */
-export const items = pgTable(
+export const items = sqliteTable(
 	"items",
 	{
 		id: id(),
-		topic_id: big(),
+		topic_id: integer(),
 		kind: text({ enum: ITEMS_KIND }).notNull(),
 		title: text().notNull(),
 		summary: text().notNull(),
@@ -243,9 +242,9 @@ export const items = pgTable(
 		channel: text().notNull(),
 		thread_ts: text(),
 		message_ts: text().notNull(),
-		refs: text().array().notNull().default([]),
-		candidates: big().array().notNull().default([]),
-		urgent: boolean().notNull().default(false),
+		refs: json<string[]>().notNull().default([]),
+		candidates: json<number[]>().notNull().default([]),
+		urgent: flag().notNull().default(false),
 		state: text({ enum: ITEMS_STATE }).notNull().default("open"),
 		outcome: text(),
 		card_home: text(),
@@ -256,18 +255,14 @@ export const items = pgTable(
 		waits_on: text({ enum: ITEMS_WAITS_ON }).notNull().default("owner"),
 		/** Why the assistant thinks this is what was meant. */
 		basis: text().notNull().default(""),
-		unclear: boolean().notNull().default(false),
+		unclear: flag().notNull().default(false),
 		ask_back: text().notNull().default(""),
 		/** The pull request in one line; "" until it was looked up. */
 		detail: text().notNull().default(""),
 		/** Other names for it, for search. */
 		aliases: text().notNull().default(""),
 		/** An earlier request much like this one. */
-		related: big(),
-		words: words(sql`item_words(
-			title || ' ' || summary || ' ' || excerpt || ' ' || asked_by || ' ' || place_label || ' ' || detail || ' ' ||
-			coalesce(outcome, ''), refs)`).notNull(),
-		alias_words: words(sql`words(aliases)`).notNull(),
+		related: integer(),
 		checked_at: now(),
 		created_at: now(),
 		closed_at: time(),
@@ -284,11 +279,11 @@ export const items = pgTable(
 );
 
 const BOT_REVIEWS_STATE = ["asking", "waiting", "done", "failed"] as const;
-export const botReviews = pgTable(
+export const botReviews = sqliteTable(
 	"bot_reviews",
 	{
 		id: id(),
-		item_id: big().notNull(),
+		item_id: integer().notNull(),
 		ref: text().notNull(),
 		comment: text().notNull(),
 		state: text({ enum: BOT_REVIEWS_STATE }).notNull(),
@@ -304,11 +299,11 @@ export const botReviews = pgTable(
 const DRAFTS_AFTER = ["them", "done"] as const;
 const DRAFTS_STATE = ["shown", "sending", "sent", "dropped", "failed"] as const;
 /** Messages written for the owner to send. */
-export const drafts = pgTable(
+export const drafts = sqliteTable(
 	"drafts",
 	{
 		id: id(),
-		item_id: big().notNull(),
+		item_id: integer().notNull(),
 		intro: text().notNull(),
 		text: text().notNull(),
 		/** What becomes of the request once it is sent. */
@@ -327,7 +322,7 @@ export const drafts = pgTable(
 
 const HABITS_STATE = ["proposed", "active", "off"] as const;
 /** How the owner works, as learned from corrections. */
-export const habits = pgTable(
+export const habits = sqliteTable(
 	"habits",
 	{
 		id: id(),
@@ -339,32 +334,30 @@ export const habits = pgTable(
 	},
 	(t) => [oneOf("habits_state_check", t.state, HABITS_STATE)],
 );
-export const corrections = pgTable("corrections", {
+export const corrections = sqliteTable("corrections", {
 	id: id(),
 	detail: text().notNull(),
-	learned: boolean().notNull().default(false),
+	learned: flag().notNull().default(false),
 	created_at: now(),
 });
 
 // What the assistant keeps
 
-export const notes = pgTable(
+export const notes = sqliteTable(
 	"notes",
 	{
 		id: id(),
 		content: text().notNull(),
 		aliases: text().notNull().default(""),
-		words: words(sql`words(content)`).notNull(),
-		alias_words: words(sql`words(aliases)`).notNull(),
 		/** No longer true, kept as history. */
-		replaced_by: big(),
+		replaced_by: integer(),
 		replaced_at: time(),
 		created_at: now(),
 	},
 	(t) => [foreignKey({ name: "notes_replaced_by_fkey", columns: [t.replaced_by], foreignColumns: [t.id] })],
 );
 
-export const schedules = pgTable(
+export const schedules = sqliteTable(
 	"schedules",
 	{
 		id: id(),
@@ -372,18 +365,18 @@ export const schedules = pgTable(
 		/** What to do, or what to say. */
 		text: text().notNull().default(""),
 		/** Whether the model works on the text. Otherwise the owner is shown the text itself. */
-		asks: boolean().notNull().default(true),
+		asks: flag().notNull().default(true),
 		/** Whether the list of what waits for the owner comes first. */
-		with_requests: boolean().notNull().default(false),
+		with_requests: flag().notNull().default(false),
 		/** On the owner's clock. Either this or `once_at` is set. */
 		cron: text(),
 		once_at: time(),
-		paused: boolean().notNull().default(true),
+		paused: flag().notNull().default(true),
 		next_at: time(),
-		run_once: boolean().notNull().default(false),
+		run_once: flag().notNull().default(false),
 		/** Set when it keeps an eye on something: code calls this tool, and only a change goes to the model. */
 		check_tool: text(),
-		check_args: jsonb().$type<Record<string, unknown>>(),
+		check_args: json<Record<string, unknown>>(),
 		/** When to stop, in words. */
 		until: text(),
 		/** What the check found last time. */
@@ -393,12 +386,12 @@ export const schedules = pgTable(
 		idle: integer().notNull().default(0),
 	},
 	(t) => [
-		check("schedules_check", sql`num_nonnulls(${t.cron}, ${t.once_at}) = 1`),
+		check("schedules_check", sql`(${t.cron} is null) <> (${t.once_at} is null)`),
 		check("schedules_check1", sql`${t.check_tool} is null or ${t.cron} is not null`),
 	],
 );
 
-export const scripts = pgTable("scripts", {
+export const scripts = sqliteTable("scripts", {
 	name: text().primaryKey(),
 	about: text().notNull(),
 	language: text().$type<Language>().notNull(),
@@ -407,15 +400,15 @@ export const scripts = pgTable("scripts", {
 });
 
 /** A commit as the owner sees it on the card: what is pushed is exactly this, whatever happens in the box meanwhile. */
-export const pushes = pgTable("pushes", {
-	id: integer().primaryKey().generatedAlwaysAsIdentity(),
+export const pushes = sqliteTable("pushes", {
+	id: id(),
 	repo: text().notNull(),
 	branch: text().notNull(),
-	is_new: boolean().notNull(),
+	is_new: flag().notNull(),
 	parent: text().notNull(),
 	message: text().notNull(),
 	/** Emptied once pushed. */
-	files: jsonb().$type<FileChange[]>().notNull(),
+	files: json<FileChange[]>().notNull(),
 	summary: text().notNull(),
 	/** What changes, line by line, also when it is too long for the card. */
 	diff: text().notNull().default(""),
@@ -424,10 +417,10 @@ export const pushes = pgTable("pushes", {
 	created_at: now(),
 });
 
-export const settings = pgTable("settings", { key: text().primaryKey(), value: json<unknown>().notNull() });
+export const settings = sqliteTable("settings", { key: text().primaryKey(), value: json<unknown>().notNull() });
 
 /** What each model call cost. */
-export const spending = pgTable(
+export const spending = sqliteTable(
 	"spending",
 	{
 		id: id(),
@@ -438,7 +431,7 @@ export const spending = pgTable(
 		output: integer().notNull(),
 		cache_read: integer().notNull(),
 		cache_write: integer().notNull(),
-		usd: doublePrecision().notNull(),
+		usd: real().notNull(),
 	},
 	(t) => [index("spending_at").on(t.at)],
 );

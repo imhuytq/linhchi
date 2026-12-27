@@ -1,42 +1,38 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createModels, type Message } from "@earendil-works/pi-ai";
 import { type FauxResponseStep, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
-import pg from "pg";
 import { type Connection, connect, migrate } from "../src/db.ts";
 import { Engine, type EngineOptions } from "../src/engine/engine.ts";
 import type { ApprovalCard, Channel } from "../src/plugin.ts";
 import { Store } from "../src/store.ts";
 import { type Access, type CatalogTool, textResult } from "../src/tools.ts";
 
-const admin = process.env.TEST_DATABASE_URL ?? "postgres://postgres@127.0.0.1:55433/postgres";
-
-/** A database of its own for one test, dropped afterwards. `pool`: to look at it in plain SQL. */
+/** A database of its own for one test, dropped afterwards. `sql`: to look at it and change it in plain SQL. */
 export async function database(): Promise<{
 	db: Connection;
 	store: Store;
-	pool: pg.Pool;
+	file: string;
+	sql: (text: string, ...values: unknown[]) => any[];
 	drop: () => Promise<void>;
 }> {
-	const name = `test_${randomBytes(6).toString("hex")}`;
-	const run = async (sql: string) => {
-		const client = new pg.Client(admin);
-		await client.connect();
-		await client.query(sql);
-		await client.end();
-	};
-	await run(`create database ${name}`);
-	const url = new URL(admin);
-	url.pathname = name;
-	const db = connect(url.href);
-	await migrate(db);
+	const folder = mkdtempSync(join(tmpdir(), "linhchi-"));
+	const file = join(folder, "test.db");
+	const db = connect(file);
+	migrate(db);
 	return {
 		db,
 		store: new Store(db),
-		pool: db.$client,
+		file,
+		sql: (text, ...values) => {
+			const statement = db.$client.prepare(text);
+			return statement.reader ? statement.all(...values) : (statement.run(...values), []);
+		},
 		drop: async () => {
-			await db.$client.end();
-			await run(`drop database ${name} with (force)`);
+			db.$client.close();
+			rmSync(folder, { recursive: true });
 		},
 	};
 }

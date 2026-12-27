@@ -81,7 +81,7 @@ export class Cards {
 			...(item.unclear ? [`\n${words.unclear(item.asked_by)}`] : []),
 			...(item.ask && !item.unclear ? [`\n❓ ${item.ask}`] : []),
 		];
-		const old = item.related === null ? undefined : await this.#desk.item(item.related);
+		const old = item.related === null ? undefined : this.#desk.item(item.related);
 		if (old) lines.push(`\n${words.similar(old.id, when(old.created_at), old.summary, outcomeOf(old))}`);
 		const links = await this.links(item, old);
 		if (item.state !== "open")
@@ -92,7 +92,7 @@ export class Cards {
 		if (item.topic_id === null)
 			return { text: `${lines.join("\n")}\n\n${words.whichTopic}`, links, buttons: await this.choices(item) };
 		if (item.kind === "note") return { text: lines.join("\n"), links };
-		const reviews = await this.#desk.openReviews(item.id);
+		const reviews = this.#desk.openReviews(item.id);
 		const status = [
 			...reviews.map((r) => `\n${words.reviewing(r.ref.split("#")[1]!)}`),
 			...(item.waits_on === "them" ? [`\n${words.waitsOn(item.asked_by)}`] : []),
@@ -129,7 +129,7 @@ export class Cards {
 		const steps = await Promise.all(
 			refs.map(async (ref, i) => {
 				if (underReview.includes(ref)) return [];
-				const again = (await this.#desk.lastReview(item.id, ref))?.state === "done";
+				const again = this.#desk.lastReview(item.id, ref)?.state === "done";
 				const which = refs.length > 1 ? ` (#${ref.split("#")[1]})` : "";
 				// The label is what will be written, word for word.
 				return [
@@ -151,7 +151,7 @@ export class Cards {
 			const lines = await Promise.all(refs.map(async (r) => (await this.#o.code.for(r))?.brief(r)));
 			const detail = lines.filter(Boolean).join("\n");
 			if (!detail) return item;
-			await this.#desk.setDetail(item.id, detail);
+			this.#desk.setDetail(item.id, detail);
 			return { ...item, detail };
 		} catch (error) {
 			log("desk.pull_unknown", { error: errorKind(error) });
@@ -161,14 +161,13 @@ export class Cards {
 
 	/** One button per topic this item could go to. */
 	async choices(item: Item): Promise<NonNullable<BoardCard["buttons"]>> {
-		const work = await this.#desk.workTopics();
+		const work = this.#desk.workTopics();
 		const candidates = await Promise.all(item.candidates.map((id) => this.#desk.topic(id)));
 		const likely = candidates
 			.flatMap((t) => (t && !t.closed ? [t] : []))
 			.sort((a, b) => b.active_at.getTime() - a.active_at.getTime() || b.id - a.id);
 		const others = item.topic_id === null ? [] : work.filter((t) => t.id !== item.topic_id).slice(0, 10);
-		const fixed =
-			item.kind === "note" ? [] : [await this.#desk.fixedTopic(item.kind)].filter((t) => t.id !== item.topic_id);
+		const fixed = item.kind === "note" ? [] : [this.#desk.fixedTopic(item.kind)].filter((t) => t.id !== item.topic_id);
 		return [
 			...[...likely, ...others, ...fixed].map((t) => [{ label: t.title, data: `item:to:${item.id}:${t.id}` }]),
 			[{ label: say().cards.newTopic, data: `item:to:${item.id}:new` }],
@@ -203,11 +202,11 @@ export class Cards {
 	post(topic: Topic, card: BoardCard, silent: boolean): Promise<{ home: string; ref: string } | undefined> {
 		if (!this.#o.board.hasBoard) return Promise.resolve(undefined);
 		const post = this.#posting.then(async () => {
-			let home = (await this.#desk.topic(topic.id))?.home ?? null;
+			let home = this.#desk.topic(topic.id)?.home ?? null;
 			for (let fresh = false; ; fresh = true) {
 				if (!home) {
 					home = await this.#o.board.createTopic(topic.title);
-					await this.#desk.setTopicHome(topic.id, home);
+					this.#desk.setTopicHome(topic.id, home);
 				}
 				try {
 					return { home, ref: await this.#o.board.post(home, card, silent) };
@@ -224,21 +223,21 @@ export class Cards {
 	/** Posts cards that are not on the board yet. One round at a time, so none is posted twice. */
 	show(now: Date): Promise<void> {
 		const round = this.#showing.then(async () => {
-			const items = await this.#desk.unshown();
+			const items = this.#desk.unshown();
 			const sounding = items.filter((i) => i.kind !== "note" && (i.urgent || isWorkTime(now)));
 			const together = sounding.length > FEW;
 			const told: Item[] = [];
 			let failures = 0;
 			for (const item of items) {
 				try {
-					const topic = item.topic_id === null ? undefined : await this.#desk.topic(item.topic_id);
+					const topic = item.topic_id === null ? undefined : this.#desk.topic(item.topic_id);
 					const shown = await this.post(
-						topic ?? (await this.#desk.fixedTopic("question")),
+						topic ?? this.#desk.fixedTopic("question"),
 						await this.card(await this.#withDetail(item)),
 						together || !sounding.includes(item),
 					);
-					if (shown) await this.#desk.setCard(item.id, shown.home, shown.ref);
-					if (item.kind === "note" && topic) await this.#desk.closeItem(item.id, "done", say().cards.filed);
+					if (shown) this.#desk.setCard(item.id, shown.home, shown.ref);
+					if (item.kind === "note" && topic) this.#desk.closeItem(item.id, "done", say().cards.filed);
 					if (shown && sounding.includes(item)) told.push(item);
 				} catch (error) {
 					log("desk.post_failed", { error: errorKind(error) }); // stays unshown, so the next round tries again
@@ -256,7 +255,7 @@ export class Cards {
 		const words = say().cards;
 		const topics = new Set(waiting.map((i) => i.topic_id));
 		const only = topics.size === 1 ? waiting[0]!.topic_id : null;
-		const topic = (only && (await this.#desk.topic(only))) || (await this.#desk.fixedTopic("question"));
+		const topic = (only && this.#desk.topic(only)) || this.#desk.fixedTopic("question");
 		const shown = waiting.slice(0, 20);
 		const text = shown.map(
 			(i) => `R${i.id}. ${ICONS[i.kind]} ${i.summary}\n${words.waitingLine(i.asked_by, waited(i.created_at, now))}`,

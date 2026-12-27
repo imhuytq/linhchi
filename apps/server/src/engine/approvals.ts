@@ -25,7 +25,7 @@ interface Waiter {
 const PATIENCE_MS = 15 * 60_000;
 
 /**
- * Cards that wait for the owner. A write is only a row in Postgres until they answer, so a restart in between changes nothing.
+ * Cards that wait for the owner. A write is only a row in the database until they answer, so a restart in between changes nothing.
  * A question from a service (confirm) belongs to a call that is still open, and dies with the process.
  */
 export class Approvals {

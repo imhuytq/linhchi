@@ -6,6 +6,17 @@ export const line = (value: unknown, max: number) => {
 	return text.length > max ? `${text.slice(0, max - 1).toWellFormed()}…` : text;
 };
 
+/** What a text is found by: its words in lower case, without accents. */
+export const words = (text: string): Set<string> =>
+	new Set(
+		text
+			.normalize("NFD")
+			.replace(/[\u0300-\u036f]/g, "")
+			.replace(/[đĐ]/g, "d")
+			.toLowerCase()
+			.match(/[a-z0-9]+/g),
+	);
+
 /** The JSON object in an answer; empty when there is none. */
 export function jsonIn(answer: string): Record<string, unknown> {
 	try {

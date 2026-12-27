@@ -55,10 +55,10 @@ export class Replies {
 	}
 
 	async tick(now: Date): Promise<void> {
-		for (const draft of await this.#desk.stuckDrafts(new Date(now.getTime() - CUT_OFF)))
+		for (const draft of this.#desk.stuckDrafts(new Date(now.getTime() - CUT_OFF)))
 			await this.#ended(draft, "failed", "sending");
 		await this.#showNew(now);
-		for (const review of await this.#desk.openReviews()) {
+		for (const review of this.#desk.openReviews()) {
 			try {
 				await this.#follow(review, now);
 			} catch (error) {
@@ -71,7 +71,7 @@ export class Replies {
 
 	/** Writes `comment` on the pull request, as the owner. */
 	async askBots(item: Item, ref: string, comment: string, now: Date): Promise<string> {
-		const review = await this.#desk.startReview(item.id, ref, comment, now);
+		const review = this.#desk.startReview(item.id, ref, comment, now);
 		if (!review) return say().replies.alreadyReviewing;
 		let ok = false;
 		try {
@@ -80,9 +80,9 @@ export class Replies {
 			log("review.ask_failed", { error: errorKind(error) });
 			return say().replies.unsure; // by #follow
 		}
-		await this.#desk.setReview(review.id, ok ? "waiting" : "failed");
+		this.#desk.setReview(review.id, ok ? "waiting" : "failed");
 		if (!ok) return say().replies.refused;
-		const waiting = await this.#desk.setReminder(item.id, null, item.reminders);
+		const waiting = this.#desk.setReminder(item.id, null, item.reminders);
 		if (waiting) await this.#o.changed(waiting);
 		return say().replies.commented(comment);
 	}
@@ -90,22 +90,22 @@ export class Replies {
 	/** Notices a review that the owner asked for on the pull request directly. */
 	async noticeOwn(item: Item): Promise<void> {
 		for (const ref of pullsOf(item.refs)) {
-			const last = await this.#desk.lastReview(item.id, ref);
+			const last = this.#desk.lastReview(item.id, ref);
 			// Our own comment is there too, a moment after we noted it.
 			const since = last ? new Date(last.asked_at.getTime() + MINUTE) : item.created_at;
 			const asked = await (await this.#o.code.for(ref))?.askedBots(ref, since);
 			if (!asked) continue;
-			const review = await this.#desk.startReview(item.id, ref, asked.comment, asked.at);
+			const review = this.#desk.startReview(item.id, ref, asked.comment, asked.at);
 			if (!review) continue;
-			await this.#desk.setReview(review.id, "waiting");
-			const waiting = await this.#desk.setReminder(item.id, null, item.reminders);
+			this.#desk.setReview(review.id, "waiting");
+			const waiting = this.#desk.setReminder(item.id, null, item.reminders);
 			if (waiting) await this.#o.changed(waiting);
 		}
 	}
 
 	async #follow(review: BotReview, now: Date): Promise<void> {
 		const code = await this.#o.code.for(review.ref);
-		const item = await this.#desk.item(review.item_id);
+		const item = this.#desk.item(review.item_id);
 		if (!code || item?.state !== "open") return this.#desk.setReview(review.id, "done");
 		const age = now.getTime() - review.asked_at.getTime();
 		if (review.state === "asking") {
@@ -128,7 +128,7 @@ export class Replies {
 	async #giveUp(item: Item, review: BotReview, why: string, now: Date): Promise<void> {
 		const text = say().replies.gaveUp(review.ref.split("#")[1]!, why);
 		await this.#o.post(item.topic_id, { text, links: this.#link(review.ref) }, !isWorkTime(now));
-		await this.#desk.setReview(review.id, "failed");
+		this.#desk.setReview(review.id, "failed");
 		await this.#backToOwner(item, now);
 	}
 
@@ -138,7 +138,7 @@ export class Replies {
 	}
 
 	async #backToOwner(item: Item, now: Date): Promise<void> {
-		const next = await this.#desk.setReminder(item.id, firstReminder(item.kind, item.urgent, now), 0);
+		const next = this.#desk.setReminder(item.id, firstReminder(item.kind, item.urgent, now), 0);
 		if (next) await this.#o.changed(next);
 	}
 
@@ -166,13 +166,13 @@ export class Replies {
 		if (found.problems.length === 0 || !found.message) {
 			const text = list ? words.found(number, partly, found.problems.length, list) : words.clean(number, partly);
 			await this.#o.post(item.topic_id, { text, links: this.#link(review.ref) }, !isWorkTime(now));
-			await this.#desk.setReview(review.id, "done");
+			this.#desk.setReview(review.id, "done");
 			return this.#backToOwner(item, now);
 		}
 		const intro = words.found(number, partly, found.problems.length, list);
-		await this.#desk.atomically(async (desk) => {
-			await desk.setReview(review.id, "done");
-			await desk.addDraft(item.id, intro, found.message, "them");
+		this.#desk.atomically((desk) => {
+			desk.setReview(review.id, "done");
+			desk.addDraft(item.id, intro, found.message, "them");
 		});
 		await this.#backToOwner(item, now);
 		await this.#showNew(now);
@@ -185,7 +185,7 @@ export class Replies {
 	): Promise<{ problems: string[]; message: string } | undefined> {
 		const clean = (text: string) => hideSecrets(text).replaceAll("<", "‹").replaceAll(">", "›");
 		const request = [
-			`<habits>\n${(await this.#desk.habitLines()).map(clean).join("\n")}\n</habits>`,
+			`<habits>\n${this.#desk.habitLines().map(clean).join("\n")}\n</habits>`,
 			`<request>\n${clean(`${item.asked_by}: ${item.excerpt}\n${item.detail}`)}\n</request>`,
 			...Object.entries(results).map(([bot, text]) => `<bot>\n${bot}:\n${clean(text).slice(0, 15_000)}\n</bot>`),
 		];
@@ -209,15 +209,15 @@ export class Replies {
 
 	/** Writes a message for the owner to send in the thread of the request. `after`: what the request waits for then. */
 	async draft(item: Item, text: string, after: Draft["after"], now: Date): Promise<void> {
-		for (const old of await this.#desk.shownDrafts(item.id)) await this.#ended(old, "dropped", "shown");
-		await this.#desk.addDraft(item.id, "", text, after);
+		for (const old of this.#desk.shownDrafts(item.id)) await this.#ended(old, "dropped", "shown");
+		this.#desk.addDraft(item.id, "", text, after);
 		await this.#showNew(now);
 	}
 
 	/** One round at a time, so none is posted twice. */
 	#showNew(now: Date): Promise<void> {
 		const round = this.#showing.then(async () => {
-			for (const draft of await this.#desk.unshownDrafts()) await this.#show(draft, now);
+			for (const draft of this.#desk.unshownDrafts()) await this.#show(draft, now);
 		});
 		this.#showing = round.catch(() => {});
 		return round;
@@ -253,23 +253,23 @@ export class Replies {
 	}
 
 	async #show(draft: Draft, now: Date): Promise<void> {
-		const item = await this.#desk.item(draft.item_id);
+		const item = this.#desk.item(draft.item_id);
 		if (!item) return;
 		const shown = await this.#o.post(item.topic_id, this.#card(item, draft), !isWorkTime(now));
-		if (shown) await this.#desk.setDraftCard(draft.id, shown.home, shown.ref);
+		if (shown) this.#desk.setDraftCard(draft.id, shown.home, shown.ref);
 	}
 
 	async #ended(draft: Draft, state: Draft["state"], from: Draft["state"]): Promise<boolean> {
-		const moved = await this.#desk.moveDraft(draft.id, from, state);
-		const item = moved && (await this.#desk.item(moved.item_id));
+		const moved = this.#desk.moveDraft(draft.id, from, state);
+		const item = moved && this.#desk.item(moved.item_id);
 		if (item) await this.#o.edit(moved.card_home, moved.card_ref, this.#card(item, moved));
 		return !!moved;
 	}
 
 	/** A button under a message. `text`: the message as the owner changed it. Returns what to tell them. */
 	async press(action: string, id: number, now: Date, text?: string): Promise<string> {
-		const draft = await this.#desk.draft(id);
-		const item = draft && (await this.#desk.item(draft.item_id));
+		const draft = this.#desk.draft(id);
+		const item = draft && this.#desk.item(draft.item_id);
 		if (!item || draft.state !== "shown") return say().replies.handled;
 		const old = now.getTime() - draft.changed_at.getTime() > DRAFT_LIFE;
 		if (action !== "send" || old) {
@@ -279,7 +279,7 @@ export class Replies {
 		const inbox = this.#o.inbox(item.account);
 		if (!inbox) return say().replies.notConnected;
 		// Taken before it is sent, so a second press or a restart cannot send it twice.
-		const sending = await this.#desk.moveDraft(id, "shown", "sending", text);
+		const sending = this.#desk.moveDraft(id, "shown", "sending", text);
 		if (!sending) return say().replies.handled;
 		let ok = false;
 		try {
@@ -297,12 +297,12 @@ export class Replies {
 	/** What becomes of the request. `settled`: the owner decided, whether or not they sent the message. */
 	async #after(item: Item, draft: Draft, settled: boolean): Promise<void> {
 		if (!settled) return;
-		const state = (await this.#desk.draft(draft.id))?.state;
+		const state = this.#desk.draft(draft.id)?.state;
 		const next =
 			draft.after === "done"
-				? await this.#desk.closeItem(item.id, "done", say().replies.youApproved)
+				? this.#desk.closeItem(item.id, "done", say().replies.youApproved)
 				: state === "sent"
-					? await this.#desk.waitOnThem(item.id)
+					? this.#desk.waitOnThem(item.id)
 					: undefined;
 		if (next) await this.#o.changed(next);
 	}

@@ -51,7 +51,7 @@ async function request(desk: DeskStore, cards: Cards, item: Item): Promise<Reque
 
 /** Where a request could go instead. */
 export async function choices(desk: DeskStore, cards: Cards, id: number): Promise<DeskButton[]> {
-	const item = await desk.item(id);
+	const item = desk.item(id);
 	if (item?.state !== "open") return [];
 	return (await cards.choices(item)).flat().filter((b) => b.data.startsWith("item:to:"));
 }
@@ -61,9 +61,9 @@ export async function topicDetail(
 	id: number,
 	threadAt: (home: string) => Promise<string>,
 ): Promise<TopicDetail | undefined> {
-	const topic = await desk.openTopic(id);
+	const topic = desk.openTopic(id);
 	if (!topic) return undefined;
-	const recent = await desk.recent(id, 30);
+	const recent = desk.recent(id, 30);
 	return {
 		topic: topicInfo(topic),
 		thread: topic.home && (await threadAt(topic.home)),

@@ -43,7 +43,7 @@ touch /etc/x 2>/dev/null || echo readonly
 grep CapEff /proc/self/status
 python3 - <<'P'
 import socket
-for host, port in (("1.1.1.1", 443), ("host.docker.internal", 55433)):
+for host, port in (("1.1.1.1", 443), ("host.docker.internal", 8787)):
     try: socket.create_connection((host, port), 3); print("REACHED", host)
     except OSError: print("closed")
 P
@@ -83,7 +83,7 @@ gate = os.environ["https_proxy"].split("/")[2].split(":")[0]
 def tunnel(where):
     s = socket.create_connection((gate, 8080), 5); s.sendall(f"CONNECT {where} HTTP/1.1\\r\\n\\r\\n".encode()); return s.recv(100).split(b" ")[1].decode()
 print(tunnel("host.docker.internal:443"), tunnel("registry.npmjs.org:22"), tunnel("169.254.169.254:443"))
-for host, port in (("1.1.1.1", 443), ("host.docker.internal", 55433), (socket.gethostbyname(gate).rsplit(".", 1)[0] + ".1", 22)):
+for host, port in (("1.1.1.1", 443), ("host.docker.internal", 8787), (socket.gethostbyname(gate).rsplit(".", 1)[0] + ".1", 22)):
     try: socket.create_connection((host, port), 3); print("REACHED", host)
     except OSError: print("closed")`,
 		{ hosts: ["registry.npmjs.org", "host.docker.internal", "169.254.169.254"] },

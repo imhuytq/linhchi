@@ -7,7 +7,7 @@ import type { Matter, RequestKind } from "./triage.ts";
 import { firstReminder } from "./worktime.ts";
 
 /** Turns the model's labels into requests, notes and topics. */
-export async function file(
+export function file(
 	desk: DeskStore,
 	input: {
 		place: Place;
@@ -21,7 +21,7 @@ export async function file(
 		past: Item[];
 		now: Date;
 	},
-): Promise<{ changed: { item: Item; card?: BoardCard }[]; added: number }> {
+): { changed: { item: Item; card?: BoardCard }[]; added: number } {
 	const { place, service, label, lines, matters, topics, past, now } = input;
 	const open = [...input.open];
 	const changed: { item: Item; card?: BoardCard }[] = [];
@@ -30,15 +30,15 @@ export async function file(
 	const others = lines.some((l) => l.isNew && byOthers(l));
 
 	/** News of a request that is open already. */
-	const update = async (known: Item, m: Matter, refs: string[]) => {
-		let item = await desk.updateItem(known.id, { ...m, refs, unclear: m.unclear && refs.length === 0 });
+	const update = (known: Item, m: Matter, refs: string[]) => {
+		let item = desk.updateItem(known.id, { ...m, refs, unclear: m.unclear && refs.length === 0 });
 		if (item && known.waits_on === "them" && m.waiting && others)
-			item = await desk.handBack(known.id, firstReminder(known.kind, known.urgent, now));
-		else if (item && m.waitsOnThem) item = await desk.waitOnThem(known.id);
+			item = desk.handBack(known.id, firstReminder(known.kind, known.urgent, now));
+		else if (item && m.waitsOnThem) item = desk.waitOnThem(known.id);
 		// A pull request that came later may show where the request belongs. What the owner chose stays.
-		const topicId = await desk.topicOfRefs(refs);
-		const old = known.topic_id === null ? undefined : await desk.topic(known.topic_id);
-		if (item && topicId && old?.fixed) item = await desk.moveItem(known.id, topicId);
+		const topicId = desk.topicOfRefs(refs);
+		const old = known.topic_id === null ? undefined : desk.topic(known.topic_id);
+		if (item && topicId && old?.fixed) item = desk.moveItem(known.id, topicId);
 		if (!item) return;
 		open[open.findIndex((i) => i.id === known.id)] = item;
 		if (item.card_ref) changed.push({ item });
@@ -53,9 +53,9 @@ export async function file(
 		const known = open.find((i) => i.id === m.request);
 		if (known) {
 			if (m.settled) {
-				const item = await desk.closeItem(known.id, "done", say().outcomes.settled(service, m.result));
+				const item = desk.closeItem(known.id, "done", say().outcomes.settled(service, m.result));
 				if (item) changed.push({ item });
-			} else await update(known, m, refs);
+			} else update(known, m, refs);
 			continue;
 		}
 		if (m.fit === "skip" || !others) continue;
@@ -69,30 +69,30 @@ export async function file(
 		const pulls = pullsOf(refs);
 		const twin = m.waiting && open.find((i) => i.kind === m.kind && pullsOf(i.refs).some((p) => pulls.includes(p)));
 		if (twin) {
-			await update(twin, m, refs);
+			update(twin, m, refs);
 			continue;
 		}
 
 		// What is certain comes first: the same pull request or issue, then the same thread. Then the model's opinion.
 		const isTopic = (id: number | undefined) => topics.some((t) => t.id === id);
-		let topicId = (await desk.topicOfRefs(refs)) ?? place.topic_id ?? undefined;
+		let topicId = desk.topicOfRefs(refs) ?? place.topic_id ?? undefined;
 		if (!topicId && m.fit === "old" && isTopic(m.topic)) topicId = m.topic;
 		if (!topicId && m.fit === "new" && m.title) {
 			const name = m.title.toLowerCase();
 			topicId = started.get(name) ?? topics.find((t) => t.title.toLowerCase() === name)?.id;
-			topicId ??= (await desk.createTopic(m.title, m.about)).id;
+			topicId ??= desk.createTopic(m.title, m.about).id;
 			started.set(name, topicId);
 		}
 		const candidates = m.fit === "unsure" ? [...new Set(m.candidates)].filter(isTopic) : [];
 		if (topicId) {
-			await desk.touchTopic(topicId, m.fit === "old" || m.fit === "new" ? m.about : "");
-			await desk.bind(refs, place.key, topicId);
+			desk.touchTopic(topicId, m.fit === "old" || m.fit === "new" ? m.about : "");
+			desk.bind(refs, place.key, topicId);
 		} else if (candidates.length < (m.waiting ? 1 : 2)) {
 			if (!m.waiting) continue;
-			topicId = (await desk.fixedTopic(m.kind as RequestKind)).id;
+			topicId = desk.fixedTopic(m.kind as RequestKind).id;
 		}
 		const kind = m.waiting ? m.kind : "note";
-		const item = await desk.addItem({
+		const item = desk.addItem({
 			topic_id: topicId ?? null,
 			kind,
 			title: m.title || m.summary.slice(0, 60).toWellFormed() || say().filing.untitled(service),

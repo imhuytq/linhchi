@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { createModels } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
-import type pg from "pg";
 import { AccountStore } from "../src/accounts/account-store.ts";
 import { Accounts } from "../src/accounts/accounts.ts";
 import { Vault } from "../src/accounts/vault.ts";
@@ -28,11 +27,11 @@ import { TESTER } from "./profile.ts";
 
 let store: Store;
 let db: Connection;
-let pool: pg.Pool;
+let sql: Awaited<ReturnType<typeof database>>["sql"];
 let drop: () => Promise<void>;
 let secrets: string;
 beforeEach(async () => {
-	({ db, store, pool, drop } = await database());
+	({ db, store, sql, drop } = await database());
 	secrets = mkdtempSync(join(tmpdir(), "manage-"));
 });
 afterEach(async () => {
@@ -134,7 +133,7 @@ test("schedules: added, changed, paused and removed under the same rules as in a
 	assert.deepEqual([kind, cron, onceAt, title], ["remind", null, "2099-01-01T01:00:00.000Z", "Nhắc"]);
 	assert.equal((await post(`${path}/pause`)).status, 200);
 	assert.deepEqual([(await find()).paused, (await find()).nextAt], [true, null]);
-	await pool.query("update schedules set once_at = now() - interval '1 hour' where id = $1", [added.id]);
+	sql("update schedules set once_at = unixepoch() * 1000 - 3600000 where id = ?", added.id);
 	assert.equal((await post(`${path}/resume`)).status, 422);
 	assert.equal((await post(`${path}/run`)).status, 200);
 	assert.equal((await find()).soon, true);
@@ -177,7 +176,7 @@ test("memory: notes pass the guard, a changed one replaces the old, habits can b
 		notes.map((n: any) => n.content),
 		["Sở thích: Anh thích cà phê"],
 	);
-	const { rows } = await pool.query("select aliases from notes where id = $1", [notes[0].id]);
+	const rows = sql("select aliases from notes where id = ?", notes[0].id);
 	assert.equal(rows[0].aliases, "tea, đồ uống", "still found by the same words");
 	const twin = (await memory.add("Sở thích: Anh thích bia"))!;
 	await post("/notes", { content: "Sở thích: Anh thích cà phê", replaces: twin });
@@ -297,8 +296,8 @@ test("costs: every model call counts, by day in Vietnam and by what it was for",
 	await spending.add("requests", { model: "m", usage: usage(0.5) });
 	await spending.add("requests", { model: "m", usage: { ...usage(0), totalTokens: 0 } });
 	await spending.add("event", { model: "m", usage: usage(0.25) });
-	await pool.query("update spending set at = '2026-12-30T16:59:00Z' where purpose = 'requests'");
-	await pool.query("update spending set at = '2026-12-30T17:01:00Z' where purpose = 'event'");
+	sql("update spending set at = unixepoch('2026-12-30T16:59:00Z') * 1000 where purpose = 'requests'");
+	sql("update spending set at = unixepoch('2026-12-30T17:01:00Z') * 1000 where purpose = 'event'");
 	assert.deepEqual(await spending.days(3, new Date("2026-12-31T10:00:00Z")), [
 		{ day: "2026-12-29", usd: 0, calls: 0, by: {} },
 		{ day: "2026-12-30", usd: 0.5, calls: 1, by: { requests: 0.5 } },
@@ -319,9 +318,9 @@ test("costs: every model call counts, by day in Vietnam and by what it was for",
 	const thread = await store.createThread(null);
 	await engine.receive(thread, "k", "chào");
 	await engine.idle();
-	const { rows } = await pool.query("select purpose, input + output > 0 as counted from spending order by id");
+	const rows = sql("select purpose, input + output > 0 as counted from spending order by id");
 	assert.deepEqual(rows.slice(2), [
-		{ purpose: "check", counted: true },
-		{ purpose: "owner", counted: true },
+		{ purpose: "check", counted: 1 },
+		{ purpose: "owner", counted: 1 },
 	]);
 });

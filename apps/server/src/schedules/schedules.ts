@@ -1,11 +1,11 @@
 import { Cron } from "croner";
-import { and, eq, sql } from "drizzle-orm";
-import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
+import { and, eq, like, sql } from "drizzle-orm";
+import type { SQLiteUpdateSetSource } from "drizzle-orm/sqlite-core";
 import type { Db } from "../db.ts";
 import { say } from "../i18n/say.ts";
 import { errorKind, log } from "../log.ts";
 import { me } from "../profile.ts";
-import { inbox, schedules } from "../schema.ts";
+import { cleanJson, inbox, schedules } from "../schema.ts";
 import { at, isDay, local } from "../time.ts";
 import { type CatalogTool, textResult } from "../tools.ts";
 import type { Probes } from "./probe.ts";
@@ -75,7 +75,7 @@ export class Schedules {
 		return added[0]!;
 	}
 
-	async #set(id: number, change: PgUpdateSetSource<typeof schedules>): Promise<Schedule | undefined> {
+	async #set(id: number, change: SQLiteUpdateSetSource<typeof schedules>): Promise<Schedule | undefined> {
 		return (await this.#db.update(schedules).set(change).where(eq(schedules.id, id)).returning())[0];
 	}
 
@@ -90,12 +90,12 @@ export class Schedules {
 	}
 
 	change(id: number, p: Plan, now = new Date()): Promise<Schedule | undefined> {
-		const next = nextRun(p, now)?.toISOString() ?? null;
+		const next = nextRun(p, now)?.getTime() ?? null;
 		return this.#set(id, {
 			...columns(p),
 			failures: 0,
 			idle: 0,
-			next_at: sql`case when not ${schedules.paused} then ${next}::timestamptz end`,
+			next_at: sql`case when not ${schedules.paused} then ${next} end`,
 		});
 	}
 
@@ -129,7 +129,7 @@ export class Schedules {
 					eq(schedules.id, s.id),
 					sql`${schedules.seen} is not distinct from ${s.seen}`,
 					sql`${schedules.check_tool} is not distinct from ${s.check_tool}`,
-					sql`${schedules.check_args} is not distinct from ${s.check_args && JSON.stringify(s.check_args)}::jsonb`,
+					sql`${schedules.check_args} is not distinct from ${s.check_args && cleanJson(s.check_args)}`,
 				),
 			);
 	}
@@ -139,13 +139,7 @@ export class Schedules {
 		const rows = await this.#db
 			.select({ id: inbox.id })
 			.from(inbox)
-			.where(
-				and(
-					eq(inbox.state, "queued"),
-					eq(inbox.origin, "schedule"),
-					sql`starts_with(${inbox.source_key}, ${`schedule:${id}:`})`,
-				),
-			)
+			.where(and(eq(inbox.state, "queued"), eq(inbox.origin, "schedule"), like(inbox.source_key, `schedule:${id}:%`)))
 			.limit(1);
 		return rows.length > 0;
 	}

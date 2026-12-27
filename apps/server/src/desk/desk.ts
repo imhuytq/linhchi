@@ -69,7 +69,7 @@ export class Desk {
 			...options,
 			post: async (topic, card, silent) =>
 				this.#cards.post(
-					(topic !== null && (await this.#desk.topic(topic))) || (await this.#desk.fixedTopic("question")),
+					(topic !== null && this.#desk.topic(topic)) || this.#desk.fixedTopic("question"),
 					card,
 					silent,
 				),
@@ -182,9 +182,9 @@ export class Desk {
 	}
 
 	async #answerHabit(action: string, id: number): Promise<string> {
-		const old = await this.#desk.habit(id);
+		const old = this.#desk.habit(id);
 		if (old?.state !== "proposed") return say().desk.answered;
-		const habit = await this.#desk.setHabit(id, { ...old, state: action === "yes" ? "active" : "off" });
+		const habit = this.#desk.setHabit(id, { ...old, state: action === "yes" ? "active" : "off" });
 		if (habit) await this.#cards.edit(habit.card_home, habit.card_ref, habitCard(habit));
 		return action === "yes" ? say().desk.habitYes : say().desk.habitNo;
 	}
@@ -196,10 +196,10 @@ export class Desk {
 
 	async #press(action: string, id: number, to: string | undefined, now: Date): Promise<string> {
 		const words = say().desk;
-		const item = await this.#desk.item(id);
+		const item = this.#desk.item(id);
 		if (item?.state !== "open") return words.handled;
 		if (action === "done" || action === "drop") {
-			const closed = await this.#desk.closeItem(
+			const closed = this.#desk.closeItem(
 				id,
 				action === "done" ? "done" : "dropped",
 				action === "done" ? words.youDone : words.youDropped,
@@ -224,14 +224,14 @@ export class Desk {
 			return words.drafted;
 		}
 		if (action === "wrong") {
-			const forgotten = await this.#desk.forgetObject(id);
+			const forgotten = this.#desk.forgetObject(id);
 			if (forgotten) await this.#cards.refresh(forgotten);
 			await this.#corrected(item, words.wrongReason(item.basis));
 			return words.wrong;
 		}
 		if (action === "later") {
 			const next = workTime(new Date(now.getTime() + 120 * MINUTE));
-			await this.#desk.setReminder(id, next, Math.min(item.reminders, 1));
+			this.#desk.setReminder(id, next, Math.min(item.reminders, 1));
 			return words.later(when(next));
 		}
 		if (action === "move" || action === "back") {
@@ -240,27 +240,24 @@ export class Desk {
 			return "";
 		}
 		if (action !== "to" || !to) return words.unknownButton;
-		const topic =
-			to === "new" ? await this.#desk.createTopic(item.title, item.summary) : await this.#desk.topic(Number(to));
+		const topic = to === "new" ? this.#desk.createTopic(item.title, item.summary) : this.#desk.topic(Number(to));
 		if (!topic || topic.closed) return words.noTopic;
-		const moved = await this.#desk.moveItem(id, topic.id);
+		const moved = this.#desk.moveItem(id, topic.id);
 		if (!moved) return words.handled;
-		await this.#desk.bind(item.refs, item.place_key, topic.fixed ? null : topic.id);
-		await this.#desk.touchTopic(topic.id, "");
+		this.#desk.bind(item.refs, item.place_key, topic.fixed ? null : topic.id);
+		this.#desk.touchTopic(topic.id, "");
 		await this.#cards.refresh(item, {
 			text: words.movedCard(item.summary, topic.title),
 			links: await this.#cards.links(item),
 		});
 		await this.#cards.show(now);
-		const from = item.topic_id === null ? "" : ((await this.#desk.topic(item.topic_id))?.title ?? "");
+		const from = item.topic_id === null ? "" : (this.#desk.topic(item.topic_id)?.title ?? "");
 		await this.#corrected(item, words.movedReason(from, topic.title));
 		return words.moved(topic.title);
 	}
 
 	async #corrected(item: Item, what: string): Promise<void> {
-		await this.#desk.addCorrection(
-			`[${say().topics[item.kind as RequestKind]}] ${item.asked_by}: ${item.summary} → ${what}`,
-		);
+		this.#desk.addCorrection(`[${say().topics[item.kind as RequestKind]}] ${item.asked_by}: ${item.summary} → ${what}`);
 	}
 
 	/** Once a working day: asks the owner about habits that show in the corrections. */
@@ -272,10 +269,10 @@ export class Desk {
 			const found = await learn(this.#desk, this.#o.classify);
 			if (found > 0) log("habits.proposed", { found });
 		}
-		for (const habit of await this.#desk.habits()) {
+		for (const habit of this.#desk.habits()) {
 			if (habit.state !== "proposed" || habit.card_ref) continue;
-			const shown = await this.#cards.post(await this.#desk.fixedTopic("habits"), habitCard(habit), true);
-			if (shown) await this.#desk.setHabitCard(habit.id, shown.home, shown.ref);
+			const shown = await this.#cards.post(this.#desk.fixedTopic("habits"), habitCard(habit), true);
+			if (shown) this.#desk.setHabitCard(habit.id, shown.home, shown.ref);
 		}
 	}
 
@@ -300,8 +297,8 @@ export class Desk {
 	async brief(threadId: string, now = new Date()): Promise<string> {
 		const topic = await this.#topicOf(threadId);
 		if (!topic) return "";
-		const open = await this.#desk.openRequests(topic.id);
-		const recent = await this.#desk.recent(topic.id, 8);
+		const open = this.#desk.openRequests(topic.id);
+		const recent = this.#desk.recent(topic.id, 8);
 		const drafts = (await Promise.all(open.map((i) => this.#desk.shownDrafts(i.id)))).flat();
 		const where = (i: Item) => `account=${i.account} channel_id=${i.channel} thread_ts=${i.thread_ts ?? i.message_ts}`;
 		const describe = (i: Item) =>
@@ -329,8 +326,8 @@ export class Desk {
 
 	/** Which request a card shows, when the owner replies to that card. */
 	async requestAt(home: string, ref: string): Promise<number | undefined> {
-		const item = await this.#desk.itemAt(home, ref);
-		if (!item) return (await this.#desk.draftAt(home, ref))?.item_id;
+		const item = this.#desk.itemAt(home, ref);
+		if (!item) return this.#desk.draftAt(home, ref)?.item_id;
 		return item.kind === "note" ? undefined : item.id;
 	}
 
@@ -339,7 +336,7 @@ export class Desk {
 		const channel = tool.account && this.#o.inbox(tool.account)?.destination?.(tool.name, args);
 		if (!channel) return "";
 		const topic = await this.#topicOf(threadId);
-		if (!topic || (await this.#desk.cameFrom(topic.id, tool.account!, channel))) return "";
+		if (!topic || this.#desk.cameFrom(topic.id, tool.account!, channel)) return "";
 		return say().desk.elsewhere(topic.title);
 	}
 
@@ -350,7 +347,7 @@ export class Desk {
 
 	/** Every open request, for the morning report; "" when there is none. */
 	async openList(now = new Date()): Promise<string> {
-		const open = await this.#desk.openRequests();
+		const open = this.#desk.openRequests();
 		return open
 			.filter((i) => i.waits_on === "owner")
 			.slice(0, 30)
@@ -359,7 +356,7 @@ export class Desk {
 	}
 
 	rename(home: string, title: string): Promise<void> {
-		return this.#telling(() => this.#desk.renameTopic(home, title));
+		return this.#telling(async () => this.#desk.renameTopic(home, title));
 	}
 
 	/** Ends a piece of work: nothing new is filed under it, and what still waits in it is dropped. */
@@ -368,12 +365,12 @@ export class Desk {
 	}
 
 	async #closeTopic(home: string): Promise<string> {
-		const topic = await this.#desk.topicAt(home);
+		const topic = this.#desk.topicAt(home);
 		if (!topic) return say().desk.notATopic;
 		if (topic.fixed) return say().desk.fixedTopic;
-		await this.#desk.closeTopic(topic.id);
-		for (const { id } of await this.#desk.openRequests(topic.id)) {
-			const item = await this.#desk.closeItem(id, "dropped", say().desk.topicClosed);
+		this.#desk.closeTopic(topic.id);
+		for (const { id } of this.#desk.openRequests(topic.id)) {
+			const item = this.#desk.closeItem(id, "dropped", say().desk.topicClosed);
 			if (item) await this.#cards.refresh(item);
 		}
 		return say().desk.closed;
@@ -409,7 +406,7 @@ export class Desk {
 				const name = args.topic?.trim().toLowerCase() ?? "";
 				if (name === "new") return textResult(await this.press("to", args.request, "new"));
 				const topics = [
-					...(await this.#desk.workTopics()),
+					...this.#desk.workTopics(),
 					...(await Promise.all((["review", "ops", "question"] as const).map((k) => this.#desk.fixedTopic(k)))),
 				];
 				const topic = topics.find((t) => t.title.toLowerCase() === name);

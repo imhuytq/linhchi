@@ -10,7 +10,8 @@ export const secretsPath = process.env.LINHCHI_SECRETS ?? join(root, "secrets");
 /** Folders with a SKILL.md, each a skill. */
 export const skillsPath = process.env.LINHCHI_SKILLS ?? join(root, "skills");
 
-export const databaseUrl = process.env.DATABASE_URL ?? "postgres://postgres@127.0.0.1:55433/linhchi";
+/** Conversations, notes and everything else that is remembered, in one file. Git ignores the folder. */
+export const databasePath = resolve(process.env.LINHCHI_DATABASE ?? join(root, "data/linhchi.db"));
 export const modelId = process.env.LINHCHI_MODEL ?? "claude-sonnet-5-6";
 
 export const secretPath = (name: string) => join(secretsPath, name);

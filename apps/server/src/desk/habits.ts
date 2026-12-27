@@ -36,11 +36,11 @@ export function habitCard(habit: Habit): BoardCard {
 
 /** Looks for new habits in what the owner corrected. They count only once confirmed. */
 export async function learn(desk: DeskStore, classify: Classify): Promise<number> {
-	const corrections = await desk.unlearned();
+	const corrections = desk.unlearned();
 	if (corrections.length < ENOUGH) return 0;
 	const clean = (text: string) => hideSecrets(text).replaceAll("<", "‹").replaceAll(">", "›");
 	const states = { proposed: "being asked", active: "known", off: "refused" };
-	const known = (await desk.habits()).map((h) => `(${states[h.state]}) ${clean(habitLine(h))}`);
+	const known = desk.habits().map((h) => `(${states[h.state]}) ${clean(habitLine(h))}`);
 	const seen = corrections.map((c) => clean(c.detail));
 	const answer = jsonIn(
 		await classify(
@@ -54,9 +54,9 @@ export async function learn(desk: DeskStore, classify: Classify): Promise<number
 			const rule = line(h?.rule, 300);
 			return rule ? [{ subject: line(h.subject, 60), rule }] : [];
 		});
-	await desk.atomically(async (db) => {
-		for (const h of found) await db.addHabit(h.subject, h.rule, "proposed");
-		await db.markLearned(corrections.map((c) => c.id));
+	desk.atomically((db) => {
+		for (const h of found) db.addHabit(h.subject, h.rule, "proposed");
+		db.markLearned(corrections.map((c) => c.id));
 	});
 	return found.length;
 }
@@ -88,21 +88,21 @@ export function habitTool(desk: DeskStore): CatalogTool {
 			const subject = line(args.subject, 60);
 			if (args.action === "add") {
 				if (!rule) return textResult("The rule is missing.", true);
-				const habit = await desk.addHabit(subject, rule, "active");
+				const habit = desk.addHabit(subject, rule, "active");
 				return textResult(`Stored [${habit.id}] ${habitLine(habit)}`);
 			}
 			if (args.action !== "list") {
-				const old = args.id ? await desk.habit(args.id) : undefined;
+				const old = args.id ? desk.habit(args.id) : undefined;
 				if (!old) return textResult("There is no such habit. Use list to see the ids.", true);
 				if (args.action === "remove") {
-					await desk.setHabit(old.id, { ...old, state: "off" });
+					desk.setHabit(old.id, { ...old, state: "off" });
 					return textResult(`Dropped: ${habitLine(old)}`);
 				}
 				const next = { subject: args.subject === undefined ? old.subject : subject, rule: rule || old.rule };
-				await desk.setHabit(old.id, { ...next, state: "active" });
+				desk.setHabit(old.id, { ...next, state: "active" });
 				return textResult(`Changed to: ${habitLine(next)}`);
 			}
-			const active = (await desk.habits()).filter((h) => h.state === "active");
+			const active = desk.habits().filter((h) => h.state === "active");
 			return textResult(active.map((h) => `[${h.id}] ${habitLine(h)}`).join("\n") || "There are no habits yet.");
 		},
 	};

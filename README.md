@@ -6,13 +6,14 @@ Everyone installs their own copy, with their own Anthropic key, accounts and dat
 
 ## Set up
 
-You need Node 24 and Docker. Clone the repository, and in its folder:
+You need Node 24. Clone the repository, and in its folder:
 
 1. `npm ci`
-2. `npm run db` starts a Postgres of its own, open only at `127.0.0.1:55433`. It has no password, so other programs on this computer can read it. To use another Postgres, set `DATABASE_URL`.
-3. `npm run setup` asks for names, time zone, working hours and your Anthropic key. Keys go to `secrets/`, which git ignores, and are not shown while you type. It also makes `secrets/api-token`, the key for the web page, and adds four sample schedules, all off.
-4. `npm run web` builds the web interface. Repeat it when `apps/web/` changes.
-5. `npm start`, open http://127.0.0.1:8787 and paste the key (on a Mac: `pbcopy < secrets/api-token`).
+2. `npm run setup` asks for names, time zone, working hours and your Anthropic key. Keys go to `secrets/`, which git ignores, and are not shown while you type. It also makes `secrets/api-token`, the key for the web page, and adds four sample schedules, all off.
+3. `npm run web` builds the web interface. Repeat it when `apps/web/` changes.
+4. `npm start`, open http://127.0.0.1:8787 and paste the key (on a Mac: `pbcopy < secrets/api-token`).
+
+Everything it remembers is in one SQLite file, `data/linhchi.db`, which it makes by itself. To keep a copy, stop the app and copy the folder `data`. Keep it on a disk of this computer, not on a network drive or in a synced folder. `LINHCHI_DATABASE` names another file.
 
 ## Connect services
 
@@ -29,7 +30,7 @@ On the page **Connections**, choose a service and fill in its form, which says w
 | ezBookkeeping | Your own ledger; bank notifications become transactions |
 | Google Cloud | Reads clusters, logs and metrics; only on a virtual machine there |
 
-`npm run check` tries all accounts without reading data. To let the assistant run scripts and change code, build the isolated box once: `npm run box`.
+`npm run check` tries all accounts without reading data. To let the assistant run scripts and change code, install Docker and build the isolated box once: `npm run box`.
 
 ## Make it yours
 
@@ -47,8 +48,8 @@ In Telegram: `/new` starts over, `/stop` stops the work, `/notices` makes this t
 | `apps/server` | The assistant: conversations, plugins, schedules, memory, HTTP |
 | `apps/web` | The web interface |
 | `packages/api` | Types and the HTTP client that interfaces share |
-| `plugins`, `skills`, `secrets` | Yours; git ignores them |
+| `data`, `plugins`, `skills`, `secrets` | Yours; git ignores them |
 
 The tables are in `apps/server/src/schema.ts` ([Drizzle](https://orm.drizzle.team)). After a change there, `npm run db:generate -- --name=what-changed` writes the migration, and the app runs it when it starts.
 
-`npm test`, `npm run typecheck` and `npm run lint` check the code. The tests need the database of step 2 and use a fake model, Telegram and services.
+`npm test`, `npm run typecheck` and `npm run lint` check the code. The tests use temporary files and a fake model, Telegram and services.

@@ -1,76 +1,70 @@
-import { join } from "node:path";
-import { DrizzleQueryError } from "drizzle-orm";
+import { chmodSync, mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import SQLite, { type Database, type RunResult } from "better-sqlite3";
+import { type BetterSQLite3Database, drizzle } from "drizzle-orm/better-sqlite3";
+import { migrate as applyMigrations } from "drizzle-orm/better-sqlite3/migrator";
 import { readMigrationFiles } from "drizzle-orm/migrator";
-import { drizzle, type NodePgDatabase, type NodePgQueryResultHKT } from "drizzle-orm/node-postgres";
-import { migrate as applyMigrations } from "drizzle-orm/node-postgres/migrator";
-import { type PgDatabase, PgPreparedQuery } from "drizzle-orm/pg-core";
-import pg from "pg";
+import type { BaseSQLiteDatabase } from "drizzle-orm/sqlite-core";
 import { say } from "./i18n/say.ts";
 
-/** The database, or a transaction in it. */
-export type Db = PgDatabase<NodePgQueryResultHKT, Record<string, never>>;
-export type Connection = NodePgDatabase & { $client: pg.Pool };
+/**
+ * The database, or a transaction in it. There is one connection, and it answers at once: the work of a transaction must
+ * not wait for anything, or what others write meanwhile would become part of it. Drizzle refuses such work.
+ */
+export type Db = BaseSQLiteDatabase<"sync", RunResult, Record<string, never>>;
+export type Connection = BetterSQLite3Database & { $client: Database };
 
-// Drizzle puts the values of a failed query into the message of its error, and those are what people wrote. The error of
-// Postgres itself says what went wrong without them, and has a code.
-const prepared = PgPreparedQuery.prototype as unknown as { queryWithCache(...args: unknown[]): Promise<unknown> };
-const run = prepared.queryWithCache;
-prepared.queryWithCache = async function (...args) {
-	try {
-		return await run.apply(this, args);
-	} catch (error) {
-		throw error instanceof DrizzleQueryError && error.cause ? error.cause : error;
-	}
-};
-
-export function connect(connectionString: string): Connection {
-	const pool = new pg.Pool({ connectionString, max: 8 });
-	pool.on("error", () => {}); // an idle connection dropped; the next query opens another
-	return drizzle({ client: pool });
+/** Opens the file, which only this user can read. It is made when it is missing. */
+export function connect(file: string): Connection {
+	mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+	const client = new SQLite(file, { timeout: 5000 });
+	chmodSync(file, 0o600); // the files that SQLite puts beside it follow
+	// Commands can read while the app writes.
+	client.pragma("journal_mode = WAL");
+	// What is committed survives a power cut: an approved message must not be sent a second time after it.
+	client.pragma("synchronous = FULL");
+	client.pragma("foreign_keys = ON");
+	return drizzle({ client });
 }
 
 const migrationsFolder = join(import.meta.dirname, "../migrations");
-/** Held by the running app. */
-const APP = 727002;
-const MIGRATION = 727001;
 
 /** `alone`: this process holds the lock of the running app. Without it, a running app would lose its footing. */
-export async function migrate({ $client: pool }: Connection, alone = false): Promise<void> {
-	const client = await pool.connect();
+export function migrate(db: Connection, alone = false): void {
+	if (!isBehind(db)) return;
+	const unlock = alone ? () => {} : lockSingleInstance(db);
+	const { $client: client } = db;
 	try {
-		await client.query("select pg_advisory_lock($1)", [MIGRATION]);
-		if (!alone && (await isBehind(client))) {
-			const { rows } = await client.query("select pg_try_advisory_lock($1) as ok", [APP]);
-			if (!rows[0].ok) throw new Error(say().config.busy);
-		}
-		await applyMigrations(drizzle({ client }), { migrationsFolder });
+		// Changing a column makes the table anew, which is only possible while nothing watches what points to it.
+		client.pragma("foreign_keys = OFF");
+		applyMigrations(db, { migrationsFolder });
+		if ((client.pragma("foreign_key_check") as unknown[]).length > 0) throw new Error("A migration broke references");
 	} finally {
-		client.release(true); // with the connection, its locks end
+		client.pragma("foreign_keys = ON");
+		unlock();
 	}
 }
 
-async function isBehind(client: pg.PoolClient): Promise<boolean> {
+function isBehind({ $client: client }: Connection): boolean {
 	const newest = readMigrationFiles({ migrationsFolder }).at(-1)!.folderMillis;
-	const { rows } = await client.query("select to_regclass('drizzle.__drizzle_migrations') is not null as any");
-	if (!rows[0].any) return true;
-	const last = await client.query("select max(created_at)::float8 as at from drizzle.__drizzle_migrations");
-	return (last.rows[0].at ?? 0) < newest;
+	const any = client.prepare("select 1 from sqlite_master where name = '__drizzle_migrations'").get();
+	if (!any) return true;
+	const last = client.prepare("select max(created_at) as at from __drizzle_migrations").get() as { at: number | null };
+	return (last.at ?? 0) < newest;
 }
 
-/** Runs are ordered in memory, so only one process may drive the database. Held until the connection ends. */
-export async function lockSingleInstance({ $client: pool }: Connection, onLost: () => void): Promise<() => void> {
-	const client = await pool.connect();
-	const { rows } = await client.query("select pg_try_advisory_lock($1) as ok", [APP]);
-	if (!rows[0].ok) {
-		client.release();
-		throw new Error(say().config.busy);
+/**
+ * Runs are ordered in memory, so only one process may drive the database. The lock is one of SQLite on a file of its own
+ * beside it: it ends with the process, however that ends.
+ */
+export function lockSingleInstance({ $client: client }: Connection): () => void {
+	const lock = new SQLite(`${client.name}.lock`, { timeout: 0 });
+	try {
+		lock.exec("begin exclusive");
+	} catch (error) {
+		lock.close();
+		if ((error as { code?: string }).code === "SQLITE_BUSY") throw new Error(say().config.busy);
+		throw error;
 	}
-	let released = false;
-	client.on("error", () => {
-		if (!released) onLost();
-	});
-	return () => {
-		released = true;
-		client.release(true);
-	};
+	return () => lock.close();
 }

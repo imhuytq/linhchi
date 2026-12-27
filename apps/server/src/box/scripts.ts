@@ -1,8 +1,8 @@
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import type { Db } from "../db.ts";
 import { say } from "../i18n/say.ts";
 import { log } from "../log.ts";
-import { scripts } from "../schema.ts";
+import { NOW, scripts } from "../schema.ts";
 import { hideSecrets } from "../text.ts";
 import { type CatalogTool, Refusal, textResult } from "../tools.ts";
 import { type Box, type BoxRun, LANGUAGES, type Language, NoBox, type ScriptOptions } from "./box.ts";
@@ -67,12 +67,12 @@ export class Scripts {
 		await this.#db
 			.insert(scripts)
 			.values({ name, ...script })
-			.onConflictDoUpdate({ target: scripts.name, set: { ...script, updated_at: sql`now()` } });
+			.onConflictDoUpdate({ target: scripts.name, set: { ...script, updated_at: NOW } });
 		return undefined;
 	}
 
 	async remove(name: string): Promise<boolean> {
-		return (await this.#db.delete(scripts).where(eq(scripts.name, name))).rowCount === 1;
+		return (await this.#db.delete(scripts).where(eq(scripts.name, name))).changes === 1;
 	}
 }
 

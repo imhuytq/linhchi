@@ -58,33 +58,33 @@ export class Reminders {
 	/** Closes the request if it is settled. True when it is still open. */
 	async #stillOpen(item: Item): Promise<boolean> {
 		const reason = await this.#settled(item);
-		await this.#desk.markChecked(item.id);
+		this.#desk.markChecked(item.id);
 		if (!reason) return true;
-		const closed = await this.#desk.closeItem(item.id, "done", reason);
+		const closed = this.#desk.closeItem(item.id, "done", reason);
 		if (closed) await this.#o.cards.refresh(closed);
 		return false;
 	}
 
 	async recheck(now: Date): Promise<void> {
 		const ago = (ms: number) => new Date(now.getTime() - ms);
-		for (const item of await this.#desk.uncheckedItems(ago(RECHECK), ago(RECHECK_REVIEWS), 5)) {
+		for (const item of this.#desk.uncheckedItems(ago(RECHECK), ago(RECHECK_REVIEWS), 5)) {
 			if ((await this.#stillOpen(item)) && item.kind === "review") await this.#o.replies.noticeOwn(item);
 		}
 	}
 
 	async remind(now: Date): Promise<void> {
-		if ((await this.#desk.dueItems(now)).length === 0) return;
+		if (this.#desk.dueItems(now).length === 0) return;
 		const waiting: Item[] = [];
 		// What is due soon comes along, so that it does not need a message of its own.
-		for (const item of await this.#desk.dueItems(new Date(now.getTime() + 10 * MINUTE))) {
-			if (!item.urgent && !isWorkTime(now)) await this.#desk.setReminder(item.id, workTime(now), item.reminders);
+		for (const item of this.#desk.dueItems(new Date(now.getTime() + 10 * MINUTE))) {
+			if (!item.urgent && !isWorkTime(now)) this.#desk.setReminder(item.id, workTime(now), item.reminders);
 			else if (await this.#stillOpen(item)) waiting.push(item);
 		}
 		if (waiting.length === 0) return;
 		await this.#o.cards.summarise(waiting, now);
 		for (const i of waiting) {
 			const count = i.reminders + 1;
-			await this.#desk.setReminder(i.id, nextReminder(i.kind, i.urgent, count, now), count);
+			this.#desk.setReminder(i.id, nextReminder(i.kind, i.urgent, count, now), count);
 		}
 		log("desk.reminded", { requests: waiting.length });
 	}

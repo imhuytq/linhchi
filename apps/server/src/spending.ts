@@ -1,10 +1,9 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import { sql } from "drizzle-orm";
+import { count, gte, sql } from "drizzle-orm";
 import type { Db } from "./db.ts";
 import { errorKind, log } from "./log.ts";
-import { me } from "./profile.ts";
 import { spending } from "./schema.ts";
-import { addDays, dayOf } from "./time.ts";
+import { addDays, at, dayOf } from "./time.ts";
 
 /**
  * What a model call was for. event: a message that a service sent. compact: shortening a conversation. requests: sorting
@@ -19,6 +18,10 @@ export interface DaySpent {
 	calls: number;
 	by: Record<string, number>;
 }
+
+/** In every time zone a day begins at the start of a quarter of an hour. */
+const QUARTER_MS = 15 * 60_000;
+const quarter = sql<number>`${spending.at} / ${sql.raw(String(QUARTER_MS))}`;
 
 /** What each model call cost, by list price. */
 export class Spending {
@@ -40,23 +43,24 @@ export class Spending {
 		}
 	}
 
-	/** The last `count` days, today last, also those on which nothing was spent. */
-	async days(count: number, now = new Date()): Promise<DaySpent[]> {
+	/** The last `length` days, today last, also those on which nothing was spent. */
+	async days(length: number, now = new Date()): Promise<DaySpent[]> {
 		const days = new Map<string, DaySpent>();
-		for (let i = count - 1; i >= 0; i--) {
+		for (let i = length - 1; i >= 0; i--) {
 			const day = addDays(dayOf(now), -i);
 			days.set(day, { day, usd: 0, calls: 0, by: {} });
 		}
-		const zone = me().timeZone;
-		const { rows } = await this.#db.execute<{ day: string; purpose: string; calls: number; usd: number }>(sql`
-			select to_char(at at time zone ${zone}, 'YYYY-MM-DD') as day, purpose, count(*)::int as calls, sum(usd) as usd
-			from spending where at >= ${days.keys().next().value}::date::timestamp at time zone ${zone} group by 1, 2`);
-		for (const { day, purpose, calls, usd } of rows) {
-			const spent = days.get(day);
+		const rows = await this.#db
+			.select({ quarter, purpose: spending.purpose, calls: count(), usd: sql<number>`sum(${spending.usd})` })
+			.from(spending)
+			.where(gte(spending.at, at(addDays(dayOf(now), 1 - length))))
+			.groupBy(quarter, spending.purpose);
+		for (const { quarter, purpose, calls, usd } of rows) {
+			const spent = days.get(dayOf(new Date(quarter * QUARTER_MS)));
 			if (!spent) continue;
 			spent.usd += usd;
 			spent.calls += calls;
-			spent.by[purpose] = usd;
+			spent.by[purpose] = (spent.by[purpose] ?? 0) + usd;
 		}
 		return [...days.values()];
 	}

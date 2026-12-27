@@ -7,5 +7,7 @@ secrets
 node_modules/
 dist/
 /plugins/
+# Conversations and everything else that is remembered.
+/data
 # The skills of whoever runs this.
 /skills/*

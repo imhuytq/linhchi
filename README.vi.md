@@ -6,13 +6,14 @@ Mỗi người tự cài một bản: khoá Anthropic, tài khoản và database
 
 ## Cài cho mình
 
-Cần Node 24 và Docker. Tải repo về, rồi trong thư mục đó:
+Cần Node 24. Tải repo về, rồi trong thư mục đó:
 
 1. `npm ci`
-2. `npm run db` tạo Postgres riêng, chỉ mở ở `127.0.0.1:55433`, không đặt mật khẩu nên chương trình khác trên máy cũng đọc được. Muốn dùng Postgres khác thì đặt `DATABASE_URL`.
-3. `npm run setup` hỏi tên, cách xưng hô, múi giờ, giờ làm và khoá Anthropic. Khoá nằm ở `secrets/` (git bỏ qua), không hiện ra khi gõ. Lệnh cũng tạo `secrets/api-token` để đăng nhập web và thêm bốn lịch mẫu, đều tắt.
-4. `npm run web` dựng giao diện web, làm lại mỗi khi `apps/web/` đổi.
-5. `npm start`, mở http://127.0.0.1:8787 rồi dán khoá (trên Mac: `pbcopy < secrets/api-token`).
+2. `npm run setup` hỏi tên, cách xưng hô, múi giờ, giờ làm và khoá Anthropic. Khoá nằm ở `secrets/` (git bỏ qua), không hiện ra khi gõ. Lệnh cũng tạo `secrets/api-token` để đăng nhập web và thêm bốn lịch mẫu, đều tắt.
+3. `npm run web` dựng giao diện web, làm lại mỗi khi `apps/web/` đổi.
+4. `npm start`, mở http://127.0.0.1:8787 rồi dán khoá (trên Mac: `pbcopy < secrets/api-token`).
+
+Mọi thứ trợ lý nhớ nằm trong một file SQLite, `data/linhchi.db`, app tự tạo. Muốn lưu một bản thì tắt app rồi chép cả thư mục `data`. Để file trên ổ đĩa của máy, không để ở ổ mạng hay thư mục đồng bộ như iCloud. `LINHCHI_DATABASE` đổi sang file khác.
 
 ### Nối dịch vụ
 
@@ -41,7 +42,7 @@ Có sẵn: Telegram, Slack, Google, GitHub, Notion, Linear, ezBookkeeping, Googl
 
 ### Khi sửa code
 
-`npm run format` định dạng code bằng Biome. `npm run typecheck` và `npm run lint` kiểm tra kiểu, định dạng và quy tắc. `npm test` chạy toàn bộ test với model, Telegram và MCP giả; test tạo database tạm trong Postgres ở bước 2 rồi xoá.
+`npm run format` định dạng code bằng Biome. `npm run typecheck` và `npm run lint` kiểm tra kiểu, định dạng và quy tắc. `npm test` chạy toàn bộ test với model, Telegram và MCP giả; test dùng file tạm rồi xoá.
 
 Bảng dữ liệu khai báo ở `apps/server/src/schema.ts` (Drizzle). Sửa xong thì `npm run db:generate -- --name=doi-gi` viết file trong `apps/server/migrations/`, app tự chạy file đó khi khởi động. File đã phát hành thì không sửa lại.
 
@@ -54,7 +55,7 @@ Chữ cho người đọc nằm ở `apps/server/src/i18n/` và `apps/web/src/i1
 | `apps/server` | Trợ lý: hội thoại, plugin, lịch, trí nhớ, HTTP |
 | `apps/web` | Giao diện web |
 | `packages/api` | Kiểu dữ liệu và hàm gọi API, dùng chung cho mọi giao diện |
-| `plugins`, `skills`, `secrets` | Của riêng bạn, git bỏ qua |
+| `data`, `plugins`, `skills`, `secrets` | Của riêng bạn, git bỏ qua |
 
 Trong `apps/server/src/`, mỗi thư mục một mảng. File ở gốc là phần mọi mảng dùng chung.
 
@@ -78,17 +79,17 @@ Trong `apps/server/src/`, mỗi thư mục một mảng. File ở gốc là ph�
 
 Trong `apps/web`: `src/lib/` gọi API và giữ dữ liệu, `src/components/` thẻ và chat, `src/pages/` từng màn hình, `src/components/ui/` là mã của shadcn, sửa càng ít càng tốt.
 
-- **Duyệt:** công cụ ghi không chạy ngay. Lượt chạy kết thúc, yêu cầu nằm trong Postgres cho tới khi bạn bấm. Nội dung thực hiện là đúng nội dung trên thẻ, mỗi thẻ dùng một lần, hết hạn sau 24 giờ. Nhắn tin mới thì thẻ đang chờ bị huỷ.
+- **Duyệt:** công cụ ghi không chạy ngay. Lượt chạy kết thúc, yêu cầu nằm trong database cho tới khi bạn bấm. Nội dung thực hiện là đúng nội dung trên thẻ, mỗi thẻ dùng một lần, hết hạn sau 24 giờ. Nhắn tin mới thì thẻ đang chờ bị huỷ.
 - **Nguồn tin quyết định quyền:** tin của bạn dùng được mọi công cụ. Lịch tự động chỉ đọc. Tin do một dịch vụ tự gửi tới (webhook) chỉ dùng được công cụ của đúng tài khoản đó, ví dụ thông báo ngân hàng chỉ ghi được vào sổ thu chi của nó. Quyền gắn với từng tin nên các nguồn dùng chung một hội thoại, mỗi nguồn chạy lượt riêng.
 - **Việc nền** (lịch và webhook) chạy tối đa 3 lượt cùng lúc, tin của bạn không phải chờ hàng này. Trong cùng một hội thoại thì vẫn lần lượt. Hội thoại nền được nén từ 20.000 token cho đỡ tốn.
 - **Ghi không cần duyệt:** chỉ có ghi nhớ và sổ thu chi.
-- **Lịch hẹn** (bảng `schedules`): lặp lại theo cron hoặc một lần, giờ của bạn, dày nhất mỗi phút một lần. Lượt trước còn chờ thì bỏ lượt sau. Loại *nhắc* gửi nguyên văn, không gọi model. Loại *em làm* thì model làm theo lời dặn, chỉ được đọc. Giờ chạy tới nằm trong Postgres nên khởi động lại không chạy trùng. Lịch lặp lại trễ quá một giờ thì bỏ lượt đó, lịch một lần thì vẫn chạy muộn rồi tự xoá.
+- **Lịch hẹn** (bảng `schedules`): lặp lại theo cron hoặc một lần, giờ của bạn, dày nhất mỗi phút một lần. Lượt trước còn chờ thì bỏ lượt sau. Loại *nhắc* gửi nguyên văn, không gọi model. Loại *em làm* thì model làm theo lời dặn, chỉ được đọc. Giờ chạy tới nằm trong database nên khởi động lại không chạy trùng. Lịch lặp lại trễ quá một giờ thì bỏ lượt đó, lịch một lần thì vẫn chạy muộn rồi tự xoá.
 - **Lịch canh** ("khi nào PR này merge thì báo bạn"): mỗi lượt code gọi một công cụ chỉ đọc và so với lần trước. Giống thì im lặng, không gọi model. Khác thì một lượt gọi model không có công cụ xem những dòng thêm, mất và quyết định có nhắn không, khoảng 0,01 USD. Kiểm tra lỗi 3 lần liền thì báo một lần, lịch thưa thì báo ngay. Đạt điều kiện dừng thì lịch tự xoá. Mười lần liền có đổi mà không đáng báo thì app gợi ý giãn lịch. Kết quả lần trước lưu ở cột `seen`.
 - **Theo dõi liên tục:** bật tắt cho từng tài khoản ở trang Kết nối. Không phải lịch hẹn nên không sửa qua chat.
 - **Google hỏi xác nhận** khi đọc thư hoặc file của người ngoài: hiện thành thẻ, chờ 4 phút. Hết giờ, nhắn tin mới hay khởi động lại đều tính là không. Form đòi nhập thêm dữ liệu thì bị từ chối.
 - **Hội thoại** có mã riêng, topic Telegram chỉ là nơi hiển thị.
 - **Sập giữa lúc đang ghi:** không tự làm lại, vì có thể đã ghi xong. Trợ lý báo là không rõ kết quả.
-- **Nén:** khi hội thoại vượt 100.000 token, model viết tóm tắt và giữ nguyên văn 6 tin gần nhất. Bản đầy đủ vẫn ở Postgres.
+- **Nén:** khi hội thoại vượt 100.000 token, model viết tóm tắt và giữ nguyên văn 6 tin gần nhất. Bản đầy đủ vẫn ở database.
 - **Log** chỉ có tên, số lượng và loại lỗi, không có nội dung tin nhắn hay token.
 
 ## Theo dõi Slack
@@ -134,14 +135,16 @@ Cần Docker. Tạo image một lần, và mỗi khi `apps/server/box/Dockerfile
 
 ## Trí nhớ và tìm kiếm
 
-Postgres giữ những gì trợ lý tự ghi, app gốc giữ nguyên văn. Không dùng Hindsight hay vector.
+Database giữ những gì trợ lý tự ghi, app gốc giữ nguyên văn. Không dùng Hindsight hay vector.
 
 - **Ghi chú** (`notes`): mỗi điều một dòng, qua bộ lọc chống lưu bí mật. Tất cả ghi chú đang đúng được đưa vào hội thoại, tối đa 4.000 ký tự, chỉ đưa lại khi có thay đổi. Điều mới thay điều cũ thì điều cũ được giữ kèm ngày hết đúng. Bạn bảo quên thì xoá hẳn.
 - **`search_memory`** tìm trong việc Slack, ghi chú và chat cũ. Không phân biệt dấu, hoa thường, thứ tự từ. Từ hiếm nặng điểm hơn, không bắt khớp đủ từ. Chat cũ chỉ gồm câu bạn hỏi và câu trả lời cuối, không gồm kết quả công cụ hay tin ngân hàng.
 - **Từ cùng nghĩa** (`aliases`): lúc ghi, model viết kèm 6 đến 10 cách gọi khác bằng tiếng Việt và tiếng Anh, nên "login" tìm ra "đăng nhập".
 - **Nhiều vòng:** chưa đủ thì trợ lý tìm tiếp ở Slack, Linear, GitHub, Notion, Drive, thư, mở ra đọc rồi mới trả lời. Cách làm nằm trong `apps/server/src/persona.ts`.
 
-Đo ngày 27/12/2026 trên 231 việc thật trong 2 tuần Slack, câu hỏi do model soạn:
+Cách xếp hạng viết bằng TypeScript trong `memory/search.ts`, đọc hết dữ liệu mỗi lần tìm: 10.000 việc mất khoảng 0,25 giây.
+
+Đo ngày 27/12/2026, khi app còn dùng Postgres với cùng công thức xếp hạng, trên 231 việc thật trong 2 tuần Slack, câu hỏi do model soạn:
 
 | Cách tìm, một lần, 54 câu | Đúng trong 5 kết quả đầu |
 |---|---|
@@ -179,6 +182,6 @@ Vì vậy chưa thêm vector. Nên đo lại bằng câu hỏi thật của bạ
 ## Giới hạn
 
 - Nếu Telegram nhận tin nhưng mất kết nối trước khi báo lại, tin đó có thể hiện hai lần.
-- Hội thoại và kết quả công cụ lưu dạng thường trong Postgres.
+- Hội thoại và kết quả công cụ lưu dạng thường trong file SQLite, chỉ tài khoản của bạn trên máy đọc được. Muốn mã hoá thì bật mã hoá ổ đĩa (FileVault).
 - Bộ lọc ghi nhớ giảm chứ không loại hết khả năng lưu nhầm bí mật.
 - Chỉ đọc tin chữ, chưa nhận ảnh, file, ghi âm.

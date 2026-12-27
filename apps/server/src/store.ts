@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
-import { and, desc, eq, inArray, isNull, like, lt, not, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, like, lt, not, or, type SQL, sql } from "drizzle-orm";
 import type { Db } from "./db.ts";
-import { approvals, cleanJson, inbox, messages, nul, settings, threads } from "./schema.ts";
+import { approvals, cleanJson, inbox, messages, NOW, nul, settings, threads } from "./schema.ts";
 import type { Origin } from "./tools.ts";
 
 export type Thread = typeof threads.$inferSelect;
@@ -49,6 +49,8 @@ export interface Said {
 const received = or(inArray(messages.origin, ["owner", "schedule"]), like(messages.origin, "event:%"));
 const notSummary = or(isNull(messages.origin), not(eq(messages.origin, "summary")));
 const isQueued = eq(inbox.state, "queued");
+/** In the order they were made, also within a millisecond. */
+const oldestFirst = [asc(approvals.created_at), sql`${approvals}.rowid`] as const;
 
 export class Store {
 	readonly db: Db;
@@ -86,11 +88,11 @@ export class Store {
 
 	/** False when this message was already received. */
 	async enqueue(threadId: string, sourceKey: string, text: string, origin: Origin): Promise<boolean> {
-		const { rowCount } = await this.db
+		const { changes } = await this.db
 			.insert(inbox)
 			.values({ thread_id: threadId, source_key: sourceKey, text: nul(text), origin })
 			.onConflictDoNothing({ target: inbox.source_key });
-		return rowCount === 1;
+		return changes === 1;
 	}
 
 	queued(threadId: string): Promise<InboxItem[]> {
@@ -121,22 +123,22 @@ export class Store {
 		message: AgentMessage,
 		options: { inboxId?: number; deliver?: boolean } = {},
 	): Promise<number> {
-		return this.db.transaction(async (tx) => {
+		return this.db.transaction((tx) => {
 			if (options.inboxId !== undefined) {
-				await tx.update(inbox).set({ state: "done" }).where(eq(inbox.id, options.inboxId));
-				await tx.update(threads).set({ halted: false }).where(eq(threads.id, threadId));
+				tx.update(inbox).set({ state: "done" }).where(eq(inbox.id, options.inboxId)).run();
+				tx.update(threads).set({ halted: false }).where(eq(threads.id, threadId)).run();
 			}
 			return this.#insert(tx, threadId, message, options);
 		});
 	}
 
-	async #insert(
+	#insert(
 		db: Db,
 		threadId: string,
 		message: AgentMessage,
 		{ inboxId, deliver, origin }: { inboxId?: number; deliver?: boolean; origin?: string } = {},
-	): Promise<number> {
-		const [row] = await db
+	): number {
+		return db
 			.insert(messages)
 			.values({
 				thread_id: threadId,
@@ -146,8 +148,8 @@ export class Store {
 				inbox_id: inboxId ?? null,
 				origin: inboxId === undefined ? (origin ?? null) : sql`(select origin from inbox where id = ${inboxId})`,
 			})
-			.returning({ id: messages.id });
-		return row!.id;
+			.returning({ id: messages.id })
+			.get().id;
 	}
 
 	/** Shows text that no model wrote. It is outside the model's history; the next message carries it along. */
@@ -193,12 +195,12 @@ export class Store {
 
 	/** Starts a new epoch holding only `kept`; the thread then waits for the next message. */
 	async newEpoch(threadId: string, kept: AgentMessage[]): Promise<void> {
-		await this.db.transaction(async (tx) => {
-			await tx
-				.update(threads)
+		this.db.transaction((tx) => {
+			tx.update(threads)
 				.set({ epoch: sql`${threads.epoch} + 1`, halted: true })
-				.where(eq(threads.id, threadId));
-			for (const message of kept) await this.#insert(tx, threadId, message, { origin: "summary" });
+				.where(eq(threads.id, threadId))
+				.run();
+			for (const message of kept) this.#insert(tx, threadId, message, { origin: "summary" });
 		});
 	}
 
@@ -220,17 +222,18 @@ export class Store {
 
 	/** Stop: none of the owner's queued messages or open cards survive. Those of services and schedules do. */
 	async cancelAll(threadId: string): Promise<Approval[]> {
-		return this.db.transaction(async (tx) => {
-			await tx.update(threads).set({ halted: true }).where(eq(threads.id, threadId));
-			await tx
-				.update(inbox)
+		return this.db.transaction((tx) => {
+			tx.update(threads).set({ halted: true }).where(eq(threads.id, threadId)).run();
+			tx.update(inbox)
 				.set({ state: "cancelled" })
-				.where(and(eq(inbox.thread_id, threadId), isQueued, eq(inbox.origin, "owner")));
+				.where(and(eq(inbox.thread_id, threadId), isQueued, eq(inbox.origin, "owner")))
+				.run();
 			return tx
 				.update(approvals)
-				.set({ state: "cancelled", decided_at: sql`now()` })
+				.set({ state: "cancelled", decided_at: NOW })
 				.where(and(eq(approvals.thread_id, threadId), eq(approvals.kind, "write"), eq(approvals.state, "pending")))
-				.returning();
+				.returning()
+				.all();
 		});
 	}
 
@@ -249,7 +252,7 @@ export class Store {
 			.select()
 			.from(approvals)
 			.where(and(eq(approvals.thread_id, threadId), eq(approvals.kind, "write"), not(approvals.settled)))
-			.orderBy(approvals.created_at, approvals.id);
+			.orderBy(...oldestFirst);
 	}
 
 	async approval(id: string): Promise<Approval | undefined> {
@@ -264,7 +267,7 @@ export class Store {
 	async transition(id: string, from: ApprovalState, to: ApprovalState): Promise<Approval | undefined> {
 		const [moved] = await this.db
 			.update(approvals)
-			.set({ state: to, decided_at: sql`coalesce(${approvals.decided_at}, now())` })
+			.set({ state: to, decided_at: sql`coalesce(${approvals.decided_at}, ${NOW})` })
 			.where(and(eq(approvals.id, id), eq(approvals.state, from)))
 			.returning();
 		return moved;
@@ -272,12 +275,13 @@ export class Store {
 
 	/** Records the tool result and closes the approval together, so a call never gets two results. */
 	async settle(approval: Approval, state: ApprovalState, result: ToolResultMessage): Promise<number | undefined> {
-		return this.db.transaction(async (tx) => {
-			const { rowCount } = await tx
+		return this.db.transaction((tx) => {
+			const { changes } = tx
 				.update(approvals)
-				.set({ state, settled: true, decided_at: sql`coalesce(${approvals.decided_at}, now())` })
-				.where(and(eq(approvals.id, approval.id), not(approvals.settled)));
-			return rowCount === 1 ? this.#insert(tx, approval.thread_id, result) : undefined;
+				.set({ state, settled: true, decided_at: sql`coalesce(${approvals.decided_at}, ${NOW})` })
+				.where(and(eq(approvals.id, approval.id), not(approvals.settled)))
+				.run();
+			return changes === 1 ? this.#insert(tx, approval.thread_id, result) : undefined;
 		});
 	}
 
@@ -285,7 +289,7 @@ export class Store {
 	async closeConfirm(id: string, state: "approved" | "denied" | "cancelled"): Promise<Approval | undefined> {
 		const [closed] = await this.db
 			.update(approvals)
-			.set({ state, settled: true, decided_at: sql`now()` })
+			.set({ state, settled: true, decided_at: NOW })
 			.where(and(eq(approvals.id, id), eq(approvals.kind, "confirm"), eq(approvals.state, "pending")))
 			.returning();
 		return closed;
@@ -301,7 +305,7 @@ export class Store {
 
 	/** Threads that may hold work after a restart. `interrupted`: a run was cut off, not merely waiting for an answer. */
 	async unfinishedThreads(): Promise<{ id: string; interrupted: boolean; resumes: number }[]> {
-		const { rows } = await this.db.execute<{ id: string; interrupted: boolean; resumes: number }>(sql`
+		const rows = this.db.all<{ id: string; interrupted: number; resumes: number }>(sql`
 			select id, resumes, interrupted from (
 				select t.id, t.resumes,
 					exists (select 1 from inbox where thread_id = t.id and state = 'queued')
@@ -314,29 +318,29 @@ export class Store {
 						from messages where thread_id = t.id and epoch = t.epoch order by messages.id desc limit 1), false) as interrupted
 				from threads t) as s
 			where waiting or interrupted`);
-		return rows;
+		return rows.map((r) => ({ ...r, interrupted: r.interrupted === 1 }));
 	}
 
 	/** Threads with something to show, or with messages that waited behind an open card. */
 	async waitingThreads(): Promise<string[]> {
-		const { rows } = await this.db.execute<{ thread_id: string }>(sql`
+		const rows = this.db.all<{ thread_id: string }>(sql`
 			select thread_id from messages where delivery = 'pending'
 			union select a.thread_id from approvals a join threads t on t.id = a.thread_id
 				where kind = 'write' and state = 'pending' and card_ref is null and t.home is not null
-			union select thread_id from inbox where state = 'queued' and created_at < now() - interval '1 minute'`);
+			union select thread_id from inbox where state = 'queued' and created_at < ${NOW} - 60000`);
 		return rows.map((r) => r.thread_id);
 	}
 
 	/** For a screen: newest first, titled by the piece of work or the first message when it has no title. */
 	async listThreads(limit: number): Promise<ThreadSummary[]> {
-		type Row = Omit<ThreadSummary, "lastAt"> & { last_at: string | null };
-		const { rows } = await this.db.execute<Row>(sql`
-			select t.id, t.home, m.at as last_at, p.id::float8 as topic,
-				coalesce(t.title, p.title, (select left(text, 80) from inbox where thread_id = t.id and origin = 'owner' order by id limit 1)) as title,
-				(select count(*)::int from approvals where thread_id = t.id and state = 'pending') as pending
+		type Row = Omit<ThreadSummary, "lastAt"> & { last_at: number | null };
+		const rows = this.db.all<Row>(sql`
+			select t.id, t.home, p.id as topic,
+				(select created_at from messages where thread_id = t.id order by id desc limit 1) as last_at,
+				coalesce(t.title, p.title, (select substr(text, 1, 80) from inbox where thread_id = t.id and origin = 'owner' order by id limit 1)) as title,
+				(select count(*) from approvals where thread_id = t.id and state = 'pending') as pending
 			from threads t left join topics p on p.home = t.home
-			left join lateral (select created_at as at from messages where thread_id = t.id order by id desc limit 1) m on true
-			order by coalesce(m.at, t.created_at) desc limit ${limit}`);
+			order by coalesce(last_at, t.created_at) desc limit ${limit}`);
 		return rows.map(({ last_at, ...t }) => ({ ...t, lastAt: last_at === null ? null : new Date(last_at) }));
 	}
 
@@ -388,7 +392,7 @@ export class Store {
 			.select()
 			.from(approvals)
 			.where(and(eq(approvals.state, "pending"), threadId ? eq(approvals.thread_id, threadId) : undefined))
-			.orderBy(approvals.created_at, approvals.id);
+			.orderBy(...oldestFirst);
 	}
 
 	async setting<T>(key: string): Promise<T | undefined> {
@@ -400,7 +404,7 @@ export class Store {
 		await this.db
 			.insert(settings)
 			// Written as JSON, so that null is a value too.
-			.values({ key, value: sql`${cleanJson(value)}::json` })
+			.values({ key, value: sql`${cleanJson(value)}` })
 			.onConflictDoUpdate({ target: settings.key, set: { value: sql`excluded.value` } });
 	}
 }

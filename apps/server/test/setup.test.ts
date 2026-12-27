@@ -5,21 +5,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { inspect } from "node:util";
-import type pg from "pg";
-import { type Connection, lockSingleInstance, migrate } from "../src/db.ts";
+import { type Connection, connect, lockSingleInstance, migrate } from "../src/db.ts";
+import { DeskStore } from "../src/desk/desk-store.ts";
 import { errorKind } from "../src/log.ts";
 import type { Profile } from "../src/profile.ts";
 import { messages } from "../src/schema.ts";
-import type { Store } from "../src/store.ts";
+import { Store } from "../src/store.ts";
 import { database } from "./helpers.ts";
 
 let store: Store;
 let db: Connection;
-let pool: pg.Pool;
+let file: string;
+let sql: Awaited<ReturnType<typeof database>>["sql"];
 let drop: () => Promise<void>;
 let secrets: string;
 beforeEach(async () => {
-	({ db, store, pool, drop } = await database());
+	({ db, store, file, sql, drop } = await database());
 	secrets = mkdtempSync(join(tmpdir(), "setup-"));
 });
 afterEach(async () => {
@@ -30,7 +31,7 @@ afterEach(async () => {
 /** Runs npm run setup as a new owner would, answering line by line. */
 async function run(answers: string[], ...args: string[]): Promise<{ code: number | null; out: string }> {
 	const child = spawn(process.execPath, [join(import.meta.dirname, "../src/cli/setup.ts"), ...args], {
-		env: { ...process.env, DATABASE_URL: pool.options.connectionString, LINHCHI_SECRETS: secrets, NODE_OPTIONS: "" },
+		env: { ...process.env, LINHCHI_DATABASE: file, LINHCHI_SECRETS: secrets, NODE_OPTIONS: "" },
 	});
 	let out = "";
 	child.stdout.on("data", (d) => (out += d));
@@ -61,22 +62,22 @@ test("a new owner answers the questions and has a profile, keys and sample sched
 	assert.match(secret("api-token"), /^[0-9a-f]{64}$/);
 	for (const hidden of [KEY, secret("api-token")]) assert.ok(!out.includes(hidden), "keys are not shown");
 	assert.match(out, /Connections/);
-	const { rows } = await pool.query("select title, paused, next_at from schedules order by id");
+	const rows = sql("select title, paused, next_at from schedules order by id");
 	assert.equal(rows.length, 4);
 	assert.ok(rows.every((r) => r.paused && r.next_at === null));
 	assert.equal(rows[0].title, "Morning brief");
 });
 
 test("a second round keeps what is there; a file can answer instead; what is wrong changes nothing", async () => {
-	const file = join(secrets, "p.json");
-	const write = (body: unknown) => writeFileSync(file, typeof body === "string" ? body : JSON.stringify(body));
+	const answers = join(secrets, "p.json");
+	const write = (body: unknown) => writeFileSync(answers, typeof body === "string" ? body : JSON.stringify(body));
 	write({ owner: "Bình", assistant: "Mai", language: "vi", timeZone: "Asia/Ho_Chi_Minh" });
-	assert.equal((await run([], file)).code, 0);
+	assert.equal((await run([], answers)).code, 0);
 	const token = secret("api-token");
 	assert.equal((await profile())!.owner, "Bình");
 	for (const bad of ["not json", "[]", { opens: "19:00" }, { language: "xx" }]) {
 		write(bad);
-		assert.equal((await run([], file)).code, 1, JSON.stringify(bad));
+		assert.equal((await run([], answers)).code, 1, JSON.stringify(bad));
 	}
 	writeFileSync(join(secrets, "anthropic-api-key"), KEY);
 	const { code, out } = await run(["", "", "", "", "chị", "", "", "", ""]);
@@ -85,7 +86,7 @@ test("a second round keeps what is there; a file can answer instead; what is wro
 	assert.deepEqual([saved.assistant, saved.owner, saved.calls.owner], ["Mai", "Bình", "chị"]);
 	assert.equal(secret("api-token"), token);
 	assert.equal(secret("anthropic-api-key"), KEY);
-	assert.equal((await pool.query("select 1 from schedules")).rowCount, 4);
+	assert.equal(sql("select 1 from schedules").length, 4);
 
 	const stopped = await run(["en", "Someone else"]);
 	assert.equal(stopped.code, 1, "input that ends early saves nothing");
@@ -95,7 +96,7 @@ test("a second round keeps what is there; a file can answer instead; what is wro
 test("a file can also list the accounts, whose keys may be there already", async () => {
 	mkdirSync(join(secrets, "accounts/telegram"), { recursive: true });
 	writeFileSync(join(secrets, "accounts/telegram/token"), BOT);
-	const file = join(secrets, "p.json");
+	const answers = join(secrets, "p.json");
 	const accounts = [
 		{ plugin: "telegram", fields: { owner_id: 1001 } },
 		{
@@ -107,36 +108,57 @@ test("a file can also list the accounts, whose keys may be there already", async
 		},
 		{ plugin: "google", name: "bad", fields: { email: "a" } },
 	];
-	writeFileSync(file, JSON.stringify({ owner: "Bình", language: "vi", timeZone: "Asia/Ho_Chi_Minh", accounts }));
-	const { code, out } = await run([], file);
+	writeFileSync(answers, JSON.stringify({ owner: "Bình", language: "vi", timeZone: "Asia/Ho_Chi_Minh", accounts }));
+	const { code, out } = await run([], answers);
 	assert.equal(code, 1, "one of them is wrong");
 	assert.match(out, /google-bad: /);
-	const all = async () => (await pool.query("select id, title, settings, following from accounts order by id")).rows;
+	const all = () =>
+		sql("select id, title, settings, following from accounts order by id").map((row) => ({
+			...row,
+			settings: JSON.parse(row.settings),
+		}));
 	const right = [
-		{ id: "google-work", title: "Công ty", settings: { email: "a@b.c", groups: ["gmail"] }, following: true },
-		{ id: "telegram", title: "Telegram", settings: { owner_id: 1001 }, following: false },
+		{ id: "google-work", title: "Công ty", settings: { email: "a@b.c", groups: ["gmail"] }, following: 1 },
+		{ id: "telegram", title: "Telegram", settings: { owner_id: 1001 }, following: 0 },
 	];
-	assert.deepEqual(await all(), right);
-	await run([], file);
-	assert.deepEqual(await all(), right, "a second time changes nothing");
+	assert.deepEqual(all(), right);
+	await run([], answers);
+	assert.deepEqual(all(), right, "a second time changes nothing");
 });
 
-test("tables are not made or changed under a running app, and only once", async () => {
-	await pool.query("drop schema public cascade; create schema public; drop schema drizzle cascade");
-	const unlock = await lockSingleInstance(db, () => {});
-	await assert.rejects(migrate(db), /đang dùng database/);
-	await migrate(db, true);
-	await migrate(db);
+test("tables are not made or changed under a running app, and only one app runs", async () => {
+	const empty = connect(join(secrets, "new/other.db"));
+	const unlock = lockSingleInstance(empty);
+	assert.throws(() => lockSingleInstance(empty), /đang dùng database/);
+	assert.throws(() => migrate(empty), /đang dùng database/);
+	migrate(empty, true);
+	migrate(empty);
 	unlock();
-	assert.deepEqual(await store.setting("x"), undefined);
+	lockSingleInstance(empty)();
+	assert.equal(await new Store(empty).setting("x"), undefined);
+	empty.$client.close();
+	assert.equal(statSync(join(secrets, "new")).mode & 0o777, 0o700);
+	assert.equal(statSync(join(secrets, "new/other.db")).mode & 0o777, 0o600);
 });
 
 test("a query that fails does not repeat what people wrote", async () => {
 	const failed = await store.db
 		.insert(messages)
 		.values({ thread_id: "none", epoch: 0, payload: { role: "user", content: "bí mật", timestamp: 0 } })
-		.catch((error: Error & { code?: string }) => error);
+		.catch((error: Error) => error);
 	assert.ok(failed instanceof Error);
-	assert.equal(errorKind(failed), "error:23503");
+	assert.equal(errorKind(failed), "SqliteError:SQLITE_CONSTRAINT_FOREIGNKEY");
 	assert.doesNotMatch(`${inspect(failed)}`, /bí mật/);
+});
+
+test("changes made together are made as a whole or not at all", () => {
+	const desk = new DeskStore(db);
+	const failing = () =>
+		desk.atomically((inside) => {
+			inside.createTopic("A", "");
+			throw new Error("stop");
+		});
+	assert.throws(failing, /stop/);
+	assert.throws(() => desk.atomically(async (inside) => inside.createTopic("B", "")), /promise/);
+	assert.deepEqual(sql("select title from topics"), []);
 });

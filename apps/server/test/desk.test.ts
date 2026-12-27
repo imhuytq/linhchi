@@ -117,7 +117,7 @@ let store: Store;
 let desks: DeskStore;
 let drop: () => Promise<void>;
 let base: Awaited<ReturnType<typeof database>>["db"];
-let pool: Awaited<ReturnType<typeof database>>["pool"];
+let sql: Awaited<ReturnType<typeof database>>["sql"];
 let board: FakeBoard;
 let slack: FakeInbox;
 let inboxes: Record<string, FakeInbox>;
@@ -166,7 +166,7 @@ const make = () =>
 beforeEach(async () => {
 	const db = await database();
 	base = db.db;
-	({ store, drop, pool } = db);
+	({ store, drop, sql } = db);
 	desks = new DeskStore(db.db);
 	board = new FakeBoard();
 	slack = new FakeInbox("Slack");
@@ -701,9 +701,7 @@ test("old work is found again, however it is typed or called, and helps with the
 	assert.deepEqual(await ids({ open: true }), [2]);
 	assert.deepEqual(await ids({ kind: "ops", person: "An" }), [2]);
 	assert.deepEqual(await ids({ query: "khong co gi" }), []);
-	const { rows } = await pool.query(
-		"select to_char(max(created_at) at time zone 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD') d from items",
-	);
+	const rows = sql("select date(max(created_at) / 1000, 'unixepoch', '+7 hours') d from items");
 	assert.deepEqual(await ids({ from: rows[0].d, to: rows[0].d }), [2, 1]);
 	assert.deepEqual(await ids({ from: "2030-01-01" }), []);
 	assert.match(await find({ from: "tháng trước" }), /YYYY-MM-DD/);
@@ -729,7 +727,7 @@ test("old work is found again, however it is typed or called, and helps with the
 test("work left alone for months is offered again when its name comes up", async () => {
 	const old = await desks.createTopic("Đăng nhập bằng Google", "");
 	const closed = await desks.createTopic("Đăng nhập bằng Apple", "");
-	await pool.query("update topics set active_at = now() - interval '90 days', closed = id = $1", [closed.id]);
+	sql("update topics set active_at = active_at - 90 * 86400000, closed = id = ?", closed.id);
 	slack.say("D1", now, "U2", "hôm nay ăn gì bằng xe");
 	answers.push([]);
 	await later(2);
@@ -740,17 +738,6 @@ test("work left alone for months is offered again when its name comes up", async
 	assert.match(asked.at(-1)!, /Đăng nhập bằng Google/);
 	assert.ok(!asked.at(-1)!.includes("Apple"));
 	assert.deepEqual(board.topics, ["Đăng nhập bằng Google"]);
-});
-
-test("the search column can be filled while a backup is restored", async () => {
-	const db = await pool.connect();
-	try {
-		await db.query("set search_path = ''"); // as pg_dump does
-		const { rows } = await db.query("select public.item_words('Đã xong', array['pr:a/b#1']) as w");
-		assert.deepEqual(rows[0].w.toSorted(), ["1", "a", "b", "da", "pr", "xong"]);
-	} finally {
-		db.release(true);
-	}
 });
 
 test("the web page shows the same requests, presses the same buttons and sends the message as Minh changed it", async () => {
@@ -820,9 +807,9 @@ test("two accounts share the topics, and each answer goes back to where the ques
 	answers.push([matter({ kind: "ops", summary: "An nhờ duyệt", request: "" })]);
 	await later(2);
 	assert.deepEqual(board.topics, ["Tính năng A"], "the same work, although the conversations have the same id");
-	const { rows } = await pool.query("select account, channel from items order by id");
+	const rows = sql("select account, channel from items order by id");
 	assert.deepEqual(rows[0], { account: "slack", channel: "D1" });
-	const last = await desks.item((await pool.query("select max(id)::int as id from items")).rows[0].id);
+	const last = await desks.item(sql("select max(id) as id from items")[0].id);
 	if (last!.account === "slack-work") {
 		await press(lastPost(), /Anh đã duyệt/);
 		await press(lastPost(), /📨/);

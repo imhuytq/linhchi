@@ -19,14 +19,14 @@ const freePort = () =>
 	});
 
 test("the app runs with a profile and one key only; accounts can come later, and one that is broken is no harm", async () => {
-	const { db, pool, store, drop } = await database();
+	const { db, file, store, drop } = await database();
 	const secrets = mkdtempSync(join(tmpdir(), "app-"));
 	writeFileSync(join(secrets, "anthropic-api-key"), "sk-ant-test");
 	await saveProfile(store, TESTER);
 	const port = await freePort();
 	const env = {
 		...process.env,
-		...{ DATABASE_URL: pool.options.connectionString, LINHCHI_SECRETS: secrets, HTTP_PORT: String(port) },
+		...{ LINHCHI_DATABASE: file, LINHCHI_SECRETS: secrets, HTTP_PORT: String(port) },
 		NODE_OPTIONS: "",
 	};
 	const child = spawn(process.execPath, [join(import.meta.dirname, "../src/main.ts")], { env });

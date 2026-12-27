@@ -1,10 +1,10 @@
-import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, isNull } from "drizzle-orm";
 import type { Db } from "../db.ts";
 import { en } from "../i18n/en.ts";
 import { say } from "../i18n/say.ts";
 import { vi } from "../i18n/vi.ts";
 import { errorKind, log } from "../log.ts";
-import { notes } from "../schema.ts";
+import { NOW, notes } from "../schema.ts";
 import { type CatalogTool, textResult } from "../tools.ts";
 
 // Rules carried over from integrations/memory_guard.py. They reduce, not eliminate, the chance of storing secrets.
@@ -113,41 +113,42 @@ export class Memory {
 	 * the note it replaces.
 	 */
 	async add(content: string, aliases?: string, replaces?: number): Promise<number | undefined> {
-		return this.#db.transaction(async (tx) => {
+		return this.#db.transaction((tx) => {
 			const inUse = isNull(notes.replaced_at);
-			const [same] = await tx
+			const same = tx
 				.select({ id: notes.id })
 				.from(notes)
-				.where(and(eq(notes.content, content), inUse));
+				.where(and(eq(notes.content, content), inUse))
+				.get();
 			if (same && (replaces === undefined || replaces === same.id)) return same.id;
 			let known = "";
 			if (replaces !== undefined) {
-				const [old] = await tx
+				const old = tx
 					.select({ aliases: notes.aliases })
 					.from(notes)
 					.where(and(eq(notes.id, replaces), inUse))
-					.for("update");
+					.get();
 				if (!old) return undefined;
 				known = old.aliases;
 			}
-			const added = same
-				? []
-				: await tx
-						.insert(notes)
-						.values({ content, aliases: aliases ?? known })
-						.returning();
-			const { id } = same ?? added[0]!;
+			const { id } =
+				same ??
+				tx
+					.insert(notes)
+					.values({ content, aliases: aliases ?? known })
+					.returning({ id: notes.id })
+					.get();
 			if (replaces !== undefined)
-				await tx.update(notes).set({ replaced_by: id, replaced_at: sql`now()` }).where(eq(notes.id, replaces));
+				tx.update(notes).set({ replaced_by: id, replaced_at: NOW }).where(eq(notes.id, replaces)).run();
 			return id;
 		});
 	}
 
 	/** Gone for good, unlike a note that was replaced. */
 	async forget(id: number): Promise<string | undefined> {
-		return this.#db.transaction(async (tx) => {
-			await tx.update(notes).set({ replaced_by: null }).where(eq(notes.replaced_by, id));
-			const [gone] = await tx.delete(notes).where(eq(notes.id, id)).returning({ content: notes.content });
+		return this.#db.transaction((tx) => {
+			tx.update(notes).set({ replaced_by: null }).where(eq(notes.replaced_by, id)).run();
+			const gone = tx.delete(notes).where(eq(notes.id, id)).returning({ content: notes.content }).get();
 			return gone?.content;
 		});
 	}

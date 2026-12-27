@@ -1,7 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
-import type { PgColumn } from "drizzle-orm/pg-core";
+import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import type { Db } from "../db.ts";
-import { accountState, accounts, drafts, habits, items, threads, topics } from "../schema.ts";
+import { accountState, accounts, cleanJson, drafts, habits, items, NOW, threads, topics } from "../schema.ts";
 
 /** What the owner decided for one tool. ask: approval each time. read: it only looks, so it may run by itself. */
 export type ToolChoice = "off" | "ask" | "read";
@@ -20,7 +20,7 @@ export class AccountStore {
 	}
 
 	all(): Promise<AccountRow[]> {
-		return this.#db.select().from(accounts).orderBy(accounts.created_at, accounts.id);
+		return this.#db.select().from(accounts).orderBy(accounts.created_at, sql`${accounts}.rowid`);
 	}
 
 	async get(id: string): Promise<AccountRow | undefined> {
@@ -37,25 +37,25 @@ export class AccountStore {
 	async change(id: string, change: AccountChange): Promise<AccountRow | undefined> {
 		const [changed] = await this.#db
 			.update(accounts)
-			.set({ ...change, updated_at: sql`clock_timestamp()` })
+			.set({ ...change, updated_at: NOW })
 			.where(eq(accounts.id, id))
 			.returning();
 		return changed;
 	}
 
 	async follow(id: string, on: boolean): Promise<boolean> {
-		return (await this.#db.update(accounts).set({ following: on }).where(eq(accounts.id, id))).rowCount === 1;
+		return (await this.#db.update(accounts).set({ following: on }).where(eq(accounts.id, id))).changes === 1;
 	}
 
 	/** Conversations that were shown there stay, without a place of their own. */
 	async remove(id: string): Promise<boolean> {
-		return this.#db.transaction(async (tx) => {
-			if ((await tx.delete(accounts).where(eq(accounts.id, id))).rowCount === 0) return false;
-			await tx.delete(accountState).where(eq(accountState.account, id));
-			const isThere = (home: PgColumn) => eq(sql`split_part(${home}, ':', 1)`, id);
-			for (const table of [threads, topics]) await tx.update(table).set({ home: null }).where(isThere(table.home));
+		return this.#db.transaction((tx) => {
+			if (tx.delete(accounts).where(eq(accounts.id, id)).run().changes === 0) return false;
+			tx.delete(accountState).where(eq(accountState.account, id)).run();
+			const isThere = (home: SQLiteColumn) => sql`substr(${home}, 1, ${id.length + 1}) = ${`${id}:`}`;
+			for (const table of [threads, topics]) tx.update(table).set({ home: null }).where(isThere(table.home)).run();
 			for (const table of [items, drafts, habits])
-				await tx.update(table).set({ card_home: null, card_ref: null }).where(isThere(table.card_home));
+				tx.update(table).set({ card_home: null, card_ref: null }).where(isThere(table.card_home)).run();
 			return true;
 		});
 	}
@@ -74,7 +74,7 @@ export class AccountStore {
 		await this.#db
 			.insert(accountState)
 			// Written as JSON, so that null is a value too.
-			.values({ account: id, key, value: sql`${JSON.stringify(value)}::jsonb` })
+			.values({ account: id, key, value: sql`${cleanJson(value)}` })
 			.onConflictDoUpdate({ target: [accountState.account, accountState.key], set: { value: sql`excluded.value` } });
 	}
 }

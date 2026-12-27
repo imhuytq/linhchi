@@ -29,7 +29,7 @@ const MAX_RESUMES = 3;
 /**
  * Runs conversations. Each thread has one lane, so its work never overlaps; different threads run side by side.
  *
- * Everything needed to go on is in Postgres before it is shown or acted on. A write that needs approval ends the run:
+ * Everything needed to go on is in the database before it is shown or acted on. A write that needs approval ends the run:
  * no process waits for the answer, so a restart in between changes nothing.
  */
 export class Engine {

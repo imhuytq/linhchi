@@ -46,18 +46,18 @@ if (command === "habits") {
 	const file = words.join(" ");
 	// Files written before the app had more than one language say ve and dieu.
 	const found: Record<string, string | undefined>[] = file ? JSON.parse(readFileSync(file, "utf8")) : [];
-	const known = new Set((await desk.habits()).map(habitLine));
+	const known = new Set(desk.habits().map(habitLine));
 	for (const h of found) {
 		const [subject, rule] = [h.subject ?? h.ve ?? "", h.rule ?? h.dieu ?? ""];
-		if (rule && !known.has(habitLine({ subject, rule }))) await desk.addHabit(subject, rule, "proposed");
+		if (rule && !known.has(habitLine({ subject, rule }))) desk.addHabit(subject, rule, "proposed");
 	}
-	for (const h of await desk.habits()) console.log(`[${h.id}] ${habitLine(h)} (${text.habitStates[h.state]})`);
+	for (const h of desk.habits()) console.log(`[${h.id}] ${habitLine(h)} (${text.habitStates[h.state]})`);
 	await close();
 	process.exit(0);
 }
 
-const open = await desk.openRequests();
-const topics = await desk.workTopics(100);
+const open = desk.openRequests();
+const topics = desk.workTopics(100);
 console.log(text.topics(topics.map((t) => t.title).join("; ") || say().none));
 console.log(text.waiting(open.length));
 for (const i of open) console.log(`  R${i.id} ${i.summary} (${i.asked_by}, ${i.place_label})`);

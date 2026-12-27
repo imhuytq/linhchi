@@ -3,7 +3,6 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import type pg from "pg";
 import { AccountStore } from "../src/accounts/account-store.ts";
 import { Accounts } from "../src/accounts/accounts.ts";
 import { Channels } from "../src/accounts/channels.ts";
@@ -18,7 +17,7 @@ import { database, tool, until } from "./helpers.ts";
 
 let store: Store;
 let db: Connection;
-let pool: pg.Pool;
+let sql: Awaited<ReturnType<typeof database>>["sql"];
 let drop: () => Promise<void>;
 let secrets: string;
 let rows: AccountStore;
@@ -43,7 +42,7 @@ const plugin = definePlugin({
 const make = () =>
 	new Accounts({ store: rows, vault: new Vault(secrets), plugins: [plugin], assistant: () => undefined as never });
 beforeEach(async () => {
-	({ db, store, pool, drop } = await database());
+	({ db, store, sql, drop } = await database());
 	secrets = mkdtempSync(join(tmpdir(), "accounts-"));
 	rows = new AccountStore(db);
 	opening = {};
@@ -113,12 +112,12 @@ test("removing an account takes its keys, and leaves conversations and work with
 	await accounts.add("thing", "", "", { key: "k" });
 	const thread = await store.threadAt("thing:77:1");
 	const other = await store.threadAt("thing-b:77:1");
-	await pool.query("insert into topics (title, about, home) values ('A', '', 'thing:77:1')");
+	sql("insert into topics (title, about, home) values ('A', '', 'thing:77:1')");
 	await rows.setState("thing", "x", 1);
 	await accounts.remove("thing");
 	assert.equal(await new Vault(secrets).secret("thing", "key"), undefined);
 	assert.deepEqual([(await store.thread(thread))!.home, (await store.thread(other))!.home], [null, "thing-b:77:1"]);
-	assert.equal((await pool.query("select home from topics")).rows[0].home, null);
+	assert.equal(sql("select home from topics")[0].home, null);
 	assert.equal(await rows.state("thing", "x"), undefined);
 });
 

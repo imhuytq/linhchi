@@ -7,10 +7,7 @@ import { openDatabase } from "../open.ts";
 import type { ApprovalCard, ChannelPart } from "../plugin.ts";
 import { me } from "../profile.ts";
 
-const db = await openDatabase(() => {
-	console.error("database lock lost");
-	process.exit(1);
-});
+const db = await openDatabase({ alone: true });
 const cards: ApprovalCard[] = [];
 const channel: ChannelPart = {
 	home: "main",
@@ -47,4 +44,5 @@ for await (const line of input) {
 }
 await app.engine.idle();
 await app.close();
+await db.close();
 process.exit(0);

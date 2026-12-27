@@ -11,7 +11,6 @@
 		"packages/*"
 	],
 	"scripts": {
-		"db": "docker run -d --name linhchi-db --restart unless-stopped -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=linhchi -p 127.0.0.1:55433:5432 -v linhchi-db:/var/lib/postgresql/data postgres:17-alpine",
 		"setup": "node apps/server/src/cli/setup.ts",
 		"web": "npm run build -w apps/web",
 		"start": "node apps/server/src/main.ts",

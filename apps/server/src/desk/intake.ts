@@ -123,7 +123,7 @@ export class Intake {
 			(hit.kind !== "channel" || (await this.#concerns(inbox, hit, thread!, key)));
 		if (wanted) {
 			const { channel, kind } = hit;
-			await this.#desk.markNew({ key, account, channel, thread_ts: thread, kind }, hit.ts, now);
+			this.#desk.markNew({ key, account, channel, thread_ts: thread, kind }, hit.ts, now);
 		}
 		this.#seen.add(id);
 		return wanted ? key : undefined;
@@ -134,7 +134,7 @@ export class Intake {
 		if (hit.mine || ("mentionsOwner" in hit && hit.mentionsOwner)) return true;
 		// Nothing else belongs to it yet, so there is nothing to ask the service.
 		if ("text" in hit && !hit.thread) return false;
-		if ((await this.#desk.places([key])).has(key)) return true;
+		if (this.#desk.places([key]).has(key)) return true;
 		const messages = await inbox.read(hit.channel, thread, thread).catch((error) => {
 			if (error instanceof PlaceGone) return [];
 			throw error;
@@ -144,12 +144,12 @@ export class Intake {
 
 	/** `accounts`: those that are followed. */
 	async readNew(accounts: readonly string[], now: Date): Promise<void> {
-		for (const place of await this.#desk.duePlaces(now, QUIET, [...this.#soon], MAX_WAIT)) {
+		for (const place of this.#desk.duePlaces(now, QUIET, [...this.#soon], MAX_WAIT)) {
 			const inbox = accounts.includes(place.account) ? this.#o.inbox(place.account) : undefined;
 			if (!inbox) continue; // read once it is followed again
 			this.#soon.delete(place.key);
 			if (await this.#skipped(place.account, inbox, place.channel)) {
-				await this.#desk.markHandled(place.key, place.latest_ts, now);
+				this.#desk.markHandled(place.key, place.latest_ts, now);
 				continue;
 			}
 			if ((this.#failures.get(place.key)?.retryAt ?? 0) > now.getTime()) continue;
@@ -158,7 +158,7 @@ export class Intake {
 			try {
 				await this.#readPlace(place, inbox, now);
 			} catch (error) {
-				if (error instanceof PlaceGone) await this.#desk.markHandled(place.key, place.latest_ts, now);
+				if (error instanceof PlaceGone) this.#desk.markHandled(place.key, place.latest_ts, now);
 				else this.#failed(place.key, false, now, error); // the other places go on
 			}
 		}
@@ -179,32 +179,31 @@ export class Intake {
 		const reader = new Reader(inbox, this.#o.classify);
 		const first = await reader.lines(place);
 		const { until } = first;
-		const open = await this.#desk.openRequests();
+		const open = this.#desk.openRequests();
 		// The owner's own words matter only as an answer to something, perhaps to a request made elsewhere.
 		const others = first.lines.some((l) => l.isNew && byOthers(l));
 		const answers = open.length > 0 && first.lines.some((l) => l.isNew && l.message.mine);
 		if (!others && !answers) return this.#desk.markHandled(place.key, until, now);
 
 		const label = await inbox.place(place.channel);
-		const topics = await this.#desk.workTopics();
-		const own =
-			place.topic_id && !topics.some((t) => t.id === place.topic_id) && (await this.#desk.topic(place.topic_id));
+		const topics = this.#desk.workTopics();
+		const own = place.topic_id && !topics.some((t) => t.id === place.topic_id) && this.#desk.topic(place.topic_id);
 		if (own) topics.push(own);
 		const said = first.lines.filter((l) => l.isNew).map((l) => l.text);
 		topics.push(
-			...(await this.#desk.forgottenTopics(
+			...this.#desk.forgottenTopics(
 				said.join("\n"),
 				topics.map((t) => t.id),
-			)),
+			),
 		);
 		const known = {
 			open,
 			topics,
 			label,
-			settled: await this.#desk.settledLately(),
+			settled: this.#desk.settledLately(),
 			past: others ? await this.#past(said.join("\n"), place) : [],
-			habits: await this.#desk.habitLines(),
-			corrections: await this.#desk.corrections(),
+			habits: this.#desk.habitLines(),
+			corrections: this.#desk.corrections(),
 		};
 		let { lines } = first;
 		let matters: Matter[] | undefined;
@@ -221,8 +220,8 @@ export class Intake {
 		}
 		this.#failures.delete(place.key);
 
-		const { changed, added } = await this.#desk.atomically(async (desk) => {
-			const result = await file(desk, {
+		const { changed, added } = this.#desk.atomically((desk) => {
+			const result = file(desk, {
 				place,
 				service: inbox.service,
 				label,
@@ -233,7 +232,7 @@ export class Intake {
 				past: known.past,
 				now,
 			});
-			await desk.markHandled(place.key, until, now);
+			desk.markHandled(place.key, until, now);
 			return result;
 		});
 		log("desk.read", { messages: lines.filter((l) => l.isNew).length, matters: matters.length, added });

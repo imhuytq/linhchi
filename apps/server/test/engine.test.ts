@@ -7,11 +7,11 @@ import { callContext, Refusal } from "../src/tools.ts";
 import { database, FakeChannel, setup, tool, until } from "./helpers.ts";
 
 let store: Store;
-let pool: Awaited<ReturnType<typeof database>>["pool"];
+let sql: Awaited<ReturnType<typeof database>>["sql"];
 let drop: () => Promise<void>;
 let T: string;
 beforeEach(async () => {
-	({ store, pool, drop } = await database());
+	({ store, sql, drop } = await database());
 	T = await store.threadAt("t1");
 });
 afterEach(() => drop());
@@ -316,7 +316,7 @@ test("a long conversation is summarised; the full one stays in the database", as
 	assert.equal((await store.thread(T))!.epoch, 1);
 	assert.match(lastText(requests[2]!), /^Summarize the conversation[\s\S]*in Vietnamese/);
 	assert.equal(channel.said.length, 2, "the summary is not sent to the chat");
-	const { rows } = await pool.query("select count(*)::int as n from messages where epoch = 0");
+	const rows = sql("select count(*) as n from messages where epoch = 0");
 	assert.equal(rows[0].n, 5);
 
 	await engine.recover();
@@ -384,7 +384,7 @@ test("reset starts empty and keeps the old rows", async () => {
 	await engine.receive(T, "u2", "chuyện mới");
 	await engine.idle();
 	assert.doesNotMatch(JSON.stringify(requests[1]), /chuyện cũ/);
-	const { rows } = await pool.query("select count(*)::int as n from messages where epoch = 0");
+	const rows = sql("select count(*) as n from messages where epoch = 0");
 	assert.equal(rows[0].n, 3);
 });
 
@@ -554,7 +554,7 @@ test("a forgotten card does not hold up notifications for ever", async () => {
 	await engine.idle();
 	assert.deepEqual(channel.texts(), []);
 	clock += 16 * 60_000;
-	await pool.query("update inbox set created_at = created_at - interval '2 minutes'");
+	sql("update inbox set created_at = created_at - 120000");
 	await engine.sweep();
 	await engine.idle();
 	assert.deepEqual(channel.closed, ["Đã huỷ vì chờ quá lâu"]);
