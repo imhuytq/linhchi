@@ -17,9 +17,9 @@ import {
 	type SystemMessage,
 	type UserMessage,
 } from "@earendil-works/pi-ai";
-import type { Live } from "../channel.ts";
 import { say } from "../i18n/say.ts";
 import { log } from "../log.ts";
+import type { Live } from "../plugin.ts";
 import type { Purpose } from "../spending.ts";
 import type { InboxItem, Store } from "../store.ts";
 import {
@@ -42,7 +42,7 @@ export interface RunOptions {
 	persona: () => string;
 	thinkingLevel?: ThinkingLevel;
 	/** Always in the request. */
-	coreTools?: readonly CatalogTool[];
+	coreTools?: () => readonly CatalogTool[];
 	/** Found through find_tools. */
 	catalog?: ToolSource;
 	/** Lasting notes about the owner, or "" when there are none. Must not reject. */
@@ -50,7 +50,7 @@ export interface RunOptions {
 	/** What is going on in the topic of a conversation, or "". Must not reject. */
 	brief?: (threadId: string) => Promise<string>;
 	/** Something the owner should know before they approve a call, or "". */
-	warning?: (threadId: string, tool: string, args: Record<string, unknown>) => Promise<string>;
+	warning?: (threadId: string, tool: CatalogTool, args: Record<string, unknown>) => Promise<string>;
 	/** Told of every model call. Must not reject. */
 	spent?: (purpose: Purpose, answer: AssistantMessage) => Promise<void>;
 	compactAtTokens?: number;
@@ -116,8 +116,8 @@ export class Run {
 		this.#limit = options.maxTurns ?? 40;
 		this.#loaded = new Set(getCurrentTools(input.messages as Message[]).map((t) => t.name));
 		const usable = () => this.#catalog().filter((t) => mayUse(input.origin, t));
-		// A bank notification needs the same few tools every time, so they are there from the start.
-		if (input.origin === "bank") for (const t of usable()) this.#loaded.add(t.name);
+		// An event has only the few tools of its account, so they are there from the start.
+		if (input.origin.startsWith("event:")) for (const t of usable()) this.#loaded.add(t.name);
 		this.#finder = findToolsTool(usable, (names) => {
 			for (const name of names) this.#loaded.add(name);
 			this.#loadedChanged = true;
@@ -167,7 +167,7 @@ export class Run {
 	#tools(): CatalogTool[] {
 		return [
 			...(this.#o.catalog ? [this.#finder] : []),
-			...(this.#o.coreTools ?? []),
+			...(this.#o.coreTools?.() ?? []),
 			...this.#catalog().filter((t) => this.#loaded.has(t.name)),
 		];
 	}
@@ -221,7 +221,7 @@ export class Run {
 		let preview: string;
 		try {
 			preview = await previewCall(tool, args as Record<string, unknown>);
-			preview += (await this.#o.warning?.(threadId, tool.name, args as Record<string, unknown>)) ?? "";
+			preview += (await this.#o.warning?.(threadId, tool, args as Record<string, unknown>)) ?? "";
 		} catch (error) {
 			return {
 				block: true,
@@ -274,7 +274,8 @@ export class Run {
 		}
 		this.#last = m;
 		await this.#outbox.append(threadId, m, { deliver: !!this.#home && !failed(m) && messageText(m).trim() !== "" });
-		await this.#o.spent?.(this.#in.origin, m);
+		const { origin } = this.#in;
+		await this.#o.spent?.(origin === "owner" || origin === "schedule" ? origin : "event", m);
 		if (m.stopReason !== "toolUse") await this.#live.end(); // before the answer, so no preview lands below it
 		await this.#outbox.deliverPending(threadId);
 	}

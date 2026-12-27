@@ -97,7 +97,7 @@ test("old chats: a question with its answer, never the one being answered or a b
 		const user = (text: string) => ({ role: "user" as const, content: text, timestamp: 1 });
 		const reply = (text: string, stopReason: string) =>
 			({ role: "assistant", content: [{ type: "text", text }], stopReason, timestamp: 1 }) as never;
-		const receive = async (key: string, text: string, origin: "owner" | "bank") => {
+		const receive = async (key: string, text: string, origin: "owner" | "event:bank") => {
 			await store.enqueue(thread, key, text, origin);
 			const item = (await store.queued(thread)).at(-1)!;
 			await store.append(thread, user(`<ky_uc>bí ẩn</ky_uc> ${text}`), { inboxId: item.id });
@@ -105,7 +105,7 @@ test("old chats: a question with its answer, never the one being answered or a b
 		await receive("1", "quán nào gần nhà", "owner");
 		await store.append(thread, reply("để em tìm nhà hàng", "toolUse"));
 		await store.append(thread, reply("Có quán Phở Thìn", "stop"));
-		await receive("2", "biến động Phở Thìn", "bank");
+		await receive("2", "biến động Phở Thìn", "event:bank");
 		await store.append(thread, reply("Đã ghi Phở Thìn", "stop"));
 		await store.newEpoch(thread, []);
 		await receive("3", "Phở Thìn ở đâu nhỉ", "owner");

@@ -43,7 +43,7 @@ export function Chats() {
 								<span className="block truncate">{titleOf(t)}</span>
 								<span className="block text-xs text-muted-foreground">
 									{t.lastAt && when(t.lastAt)}
-									{t.telegram && " · Telegram"}
+									{t.channel && ` · ${t.channel}`}
 								</span>
 							</span>
 							{t.pending > 0 && <Badge>{t.pending}</Badge>}
@@ -64,8 +64,8 @@ export function Chats() {
 							<ArrowLeftIcon />
 						</Button>
 						<h1 className="min-w-0 truncate font-medium">{fresh ? words.fresh : current ? titleOf(current) : ""}</h1>
-						{current?.telegram && (
-							<span className="ms-auto shrink-0 text-xs text-muted-foreground">{words.telegram}</span>
+						{current?.channel && (
+							<span className="ms-auto shrink-0 text-xs text-muted-foreground">{words.also(current.channel)}</span>
 						)}
 					</header>
 				)}

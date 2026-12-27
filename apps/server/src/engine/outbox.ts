@@ -1,12 +1,16 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { Channel, EngineEvent, Live } from "../channel.ts";
+import type { ServerEvent } from "@linhchi/api";
 import { errorKind, log } from "../log.ts";
+import type { Channel, Live } from "../plugin.ts";
 import type { Approval, Store } from "../store.ts";
 import { messageText } from "./transcript.ts";
 
+/** Something changed in a conversation. Carries no content except the text being written; readers fetch the rest. */
+export type EngineEvent = Extract<ServerEvent, { thread: string }>;
+
 /**
  * Everything others see of a conversation: answers and cards at its home, and events for whoever follows along.
- * Showing something is best effort: a Telegram failure must not lose or repeat work.
+ * Showing something is best effort: a failing channel must not lose or repeat work.
  */
 export class Outbox {
 	readonly #store: Store;

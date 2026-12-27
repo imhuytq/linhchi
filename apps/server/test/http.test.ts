@@ -21,11 +21,33 @@ afterEach(() => drop());
 
 const SECRET = "b".repeat(40);
 const TOKEN = "t".repeat(40);
-const local: HttpConfig = { host: "127.0.0.1", port: 0, access: undefined, apiToken: TOKEN, bankSecret: SECRET };
+const local: HttpConfig = { host: "127.0.0.1", port: 0, access: undefined, apiToken: TOKEN };
 const bearer = { headers: { authorization: `Bearer ${TOKEN}` } };
+/** An account that takes bank notifications. */
+const accounts = {
+	open: () => [
+		{
+			id: "ledger",
+			row: { title: "Sổ" },
+			parts: {
+				webhooks: {
+					"bank-sms": {
+						secret: SECRET,
+						read: ({ original_notification: text }: Record<string, unknown>) =>
+							typeof text === "string" ? { key: text, text } : undefined,
+					},
+					short: { secret: "123", read: () => ({ key: "1", text: "x" }) },
+				},
+			},
+		},
+	],
+} as unknown as App["accounts"];
 const app = (options: Parameters<typeof setup>[1]) => {
 	const parts = setup(store, options);
-	return { ...parts, app: { engine: parts.engine, store, noticeThread: () => parts.engine.threadAt("notices") } };
+	return {
+		...parts,
+		app: { engine: parts.engine, store, accounts, noticeThread: () => parts.engine.threadAt("notices") },
+	};
 };
 const say = (text: string) => fauxAssistantMessage(text);
 const json = (value: unknown, headers: Record<string, string> = {}) => ({
@@ -35,15 +57,18 @@ const json = (value: unknown, headers: Record<string, string> = {}) => ({
 });
 const sms = { original_notification: "TK 1234 -50,000VND", extracted_info: { amount: 50000 }, app: "VCB" };
 
-test("bank notifications: one conversation, the right secret, no repeats", async () => {
+test("webhooks: one conversation, the right secret, no repeats", async () => {
 	const { app: a, engine, channel, requests } = app({ responses: [say("Đã ghi 1"), say("Đã ghi 2")] });
 	const http = createHttp(local, a);
 	const post = (body: unknown, secret?: string) =>
-		http.request("/webhooks/bank-sms", json(body, secret ? { "x-gitlab-token": secret } : {}));
+		http.request("/webhooks/ledger/bank-sms", json(body, secret ? { "x-gitlab-token": secret } : {}));
 	assert.equal((await post(sms)).status, 404);
 	assert.equal((await post(sms, "wrong")).status, 404);
+	for (const path of ["ledger/short", "ledger/constructor", "ledger/none", "other/bank-sms"])
+		for (const key of ["123", SECRET])
+			assert.equal((await http.request(`/webhooks/${path}`, json(sms, { "x-gitlab-token": key }))).status, 404, path);
 	assert.equal((await post({ app: "VCB" }, SECRET)).status, 400);
-	assert.equal((await post({ original_notification: "x".repeat(20_000) }, SECRET)).status, 413);
+	assert.equal((await post({ original_notification: "x".repeat(70_000) }, SECRET)).status, 413);
 	for (const body of [sms, sms, { ...sms, original_notification: "TK 1234 +1,000VND" }])
 		assert.equal((await post(body, SECRET)).status, 202);
 	await engine.idle();
@@ -51,7 +76,7 @@ test("bank notifications: one conversation, the right secret, no repeats", async
 		{ thread: "notices", text: "Đã ghi 1" },
 		{ thread: "notices", text: "Đã ghi 2" },
 	]);
-	assert.match(JSON.stringify(requests[0]!.at(-1)), /bank_notification.*original.*TK 1234 -50,000VND.*guess/);
+	assert.match(JSON.stringify(requests[0]!.at(-1)), /<event from=\\"ledger\\">.*TK 1234 -50,000VND/);
 	let last = 0;
 	for (let i = 0; i < 25; i++) last = (await post({}, SECRET)).status;
 	assert.equal(last, 429);
@@ -91,7 +116,7 @@ test("the API needs Minh's Access identity, and nothing else will do", async () 
 	const hook = async (token?: string) =>
 		(
 			await http.request(
-				"/webhooks/bank-sms",
+				"/webhooks/ledger/bank-sms",
 				json(sms, { "x-gitlab-token": SECRET, ...(token ? { "cf-access-jwt-assertion": token } : {}) }),
 			)
 		).status;

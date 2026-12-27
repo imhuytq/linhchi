@@ -162,7 +162,7 @@ export class Store {
 		const { rows } = await this.pool.query(
 			`select payload->'content'->0->>'text' as text from messages
 			 where thread_id = $1 and origin = 'notice'
-			   and id > coalesce((select max(id) from messages where thread_id = $1 and origin in ('owner', 'schedule', 'bank')), 0)
+			   and id > coalesce((select max(id) from messages where thread_id = $1 and (origin in ('owner', 'schedule') or origin like 'event:%')), 0)
 			 order by id desc limit 10`,
 			[threadId],
 		);
@@ -172,7 +172,7 @@ export class Store {
 	/** Where the message that the current work answers came from. */
 	async lastOrigin(threadId: string): Promise<Origin> {
 		const { rows } = await this.pool.query(
-			"select origin from messages where thread_id = $1 and origin in ('owner', 'schedule', 'bank') order by id desc limit 1",
+			"select origin from messages where thread_id = $1 and (origin in ('owner', 'schedule') or origin like 'event:%') order by id desc limit 1",
 			[threadId],
 		);
 		return rows[0]?.origin ?? "owner";
@@ -360,19 +360,6 @@ export class Store {
 	async pendingApprovals(): Promise<Approval[]> {
 		const { rows } = await this.pool.query("select * from approvals where state = 'pending' order by created_at, id");
 		return rows;
-	}
-
-	/** The sources that are followed all the time. */
-	async watching(): Promise<Set<string>> {
-		const { rows } = await this.pool.query("select name from watchers where enabled");
-		return new Set(rows.map((r) => r.name));
-	}
-
-	async setWatching(name: string, enabled: boolean): Promise<void> {
-		await this.pool.query(
-			"insert into watchers values ($1, $2) on conflict (name) do update set enabled = excluded.enabled",
-			[name, enabled],
-		);
 	}
 
 	async setting<T>(key: string): Promise<T | undefined> {

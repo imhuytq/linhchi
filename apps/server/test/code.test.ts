@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import type { BoxRun } from "../src/box/box.ts";
-import { codeTools, GitHub, longDiff } from "../src/box/code.ts";
+import { codeTools, longDiff } from "../src/box/code.ts";
 import { Scripts, scriptTools } from "../src/box/scripts.ts";
-import { bearerFetch } from "../src/services/oauth.ts";
+import { bearerFetch, type CodeHost } from "../src/plugin.ts";
+import { GitHub } from "../src/plugins/github/git.ts";
 import { type CatalogTool, mayUse, previewCall, Refusal } from "../src/tools.ts";
 import { database } from "./helpers.ts";
 
@@ -53,11 +54,12 @@ beforeEach(async () => {
 		script: async (_lang: string, code: string, options: any) => (ran.push({ code, options }), inBox),
 	};
 	const fetchFn = bearerFetch("https://api.github.com/", async () => "secret-token", github as typeof fetch);
+	const host = {
+		git: new GitHub(fetchFn, github as typeof fetch),
+		branchUrl: (repo: string, branch: string) => `https://github.com/${repo}/tree/${branch}`,
+	} as unknown as CodeHost;
 	pool = db.pool;
-	tools = [
-		...scriptTools(new Scripts(db.pool), box),
-		...codeTools(db.pool, box, new GitHub(fetchFn, github as typeof fetch)),
-	];
+	tools = [...scriptTools(new Scripts(db.pool), box), ...codeTools(db.pool, box, async () => host)];
 	inBox = { code: 0, out: "" };
 });
 afterEach(() => drop());
@@ -74,7 +76,7 @@ const changed = (files: object[], base = BASE) => {
 const prepare = (over = {}) => use("prepare_push", { repo: "o/r", branch: "linhchi/x", message: "fix: x", ...over });
 
 test("only Minh can start any of this, and what leaves the box needs their approval", () => {
-	for (const t of tools) assert.deepEqual([mayUse("schedule", t), mayUse("bank", t)], [false, false], t.name);
+	for (const t of tools) assert.deepEqual([mayUse("schedule", t), mayUse("event:github", t)], [false, false], t.name);
 	assert.deepEqual(
 		tools.filter((t) => t.access === "write").map((t) => t.name),
 		["box__run_script_online", "box__push_code"],

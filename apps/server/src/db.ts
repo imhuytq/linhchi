@@ -6,7 +6,7 @@ pg.types.setTypeParser(20, Number); // bigint ids stay far below 2^53
 const BIGINT_LIST = 1016 as Parameters<typeof pg.types.setTypeParser>[0];
 pg.types.setTypeParser(BIGINT_LIST, (text: string) => (text === "{}" ? [] : text.slice(1, -1).split(",").map(Number)));
 
-const MIGRATIONS = [
+export const MIGRATIONS = [
 	`create table threads (
 		id text primary key,
 		epoch int not null default 0,          -- a new epoch starts after a compaction or /moi; older ones are kept
@@ -283,6 +283,58 @@ const MIGRATIONS = [
 	`alter table items drop constraint items_waits_on_check;
 	update items set waits_on = 'owner' where waits_on = 'huy';
 	alter table items alter waits_on set default 'owner', add check (waits_on in ('owner', 'them'));`,
+
+	// Services became plugins with any number of accounts. What was there belongs to the first account of its service.
+	`create table accounts (
+		id text primary key,
+		plugin text not null,
+		title text not null,
+		settings jsonb not null default '{}', -- never a secret: those are in files
+		version int not null default 1,
+		enabled boolean not null default true,
+		following boolean not null default false,
+		tools jsonb not null default '{}',
+		created_at timestamptz not null default now(),
+		updated_at timestamptz not null default now()
+	);
+	create table account_state (
+		account text not null,
+		key text not null,
+		value jsonb not null,
+		primary key (account, key)
+	);
+
+	-- A home starts with the account that shows it.
+	update threads set home = 'telegram' || substr(home, 3) where home like 'tg:%';
+	update topics set home = 'telegram' || substr(home, 3) where home like 'tg:%';
+	update items set card_home = 'telegram' || substr(card_home, 3) where card_home like 'tg:%';
+	update drafts set card_home = 'telegram' || substr(card_home, 3) where card_home like 'tg:%';
+	update habits set card_home = 'telegram' || substr(card_home, 3) where card_home like 'tg:%';
+	insert into accounts (id, plugin, title, settings)
+		select 'telegram', 'telegram', 'Telegram', jsonb_build_object('owner_id', split_part(home, ':', 2)::bigint)
+		from threads where home ~ '^telegram:[0-9]+:' limit 1;
+
+	alter table items drop constraint items_place_key_fkey;
+	alter table places add account text not null default 'slack';
+	alter table items add account text not null default 'slack';
+	update places set key = 'slack:' || key;
+	update items set place_key = 'slack:' || place_key;
+	alter table places alter account drop default;
+	alter table items alter account drop default, add foreign key (place_key) references places(key);
+	insert into accounts (id, plugin, title, following)
+		select 'slack', 'slack', 'Slack', coalesce((select enabled from watchers where name = 'slack'), false)
+		where exists (select from places);
+	insert into account_state (account, key, value)
+		select 'slack', case key when 'slack_since' then 'since' else 'skipped' end, value::jsonb
+		from settings where key in ('slack_since', 'slack_skipped') and exists (select from places) and value is not null;
+	delete from settings where key in ('slack_since', 'slack_skipped', 'watch');
+	drop table watchers;
+
+	alter table inbox drop constraint inbox_origin_check;
+	update inbox set origin = 'event:ezbookkeeping' where origin = 'bank';
+	update messages set origin = 'event:ezbookkeeping' where origin = 'bank';
+	alter table inbox add check (origin in ('owner', 'schedule') or origin like 'event:%');
+	update spending set purpose = case purpose when 'slack' then 'requests' else 'event' end where purpose in ('slack', 'bank');`,
 ];
 
 export type Queryable = Pick<pg.Pool, "query"> | pg.PoolClient;

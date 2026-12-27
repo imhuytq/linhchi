@@ -40,7 +40,7 @@ export function Today() {
 				{mine.map(card)}
 				{theirs.length > 0 && <h2 className="pt-4 text-sm font-medium">{words.others}</h2>}
 				{theirs.map(card)}
-				{desk.data && !desk.data.on && <Quiet>{words.noSlack}</Quiet>}
+				{desk.data && !desk.data.on && <Quiet>{words.noInbox}</Quiet>}
 			</Page>
 			{selected?.topic && <TopicChat topic={selected.topic} request={selected.id} onClose={() => setParams({})} />}
 		</div>

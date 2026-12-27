@@ -6,19 +6,10 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { consent, McpService } from "../src/services/mcp.ts";
-import {
-	bearerFetch,
-	fixedToken,
-	GrantFile,
-	SignInRequired,
-	signIn,
-	TokenSource,
-	vmToken,
-} from "../src/services/oauth.ts";
-import { allServices, type Service } from "../src/services/services.ts";
+import { accessOf, consent, McpService } from "../src/accounts/mcp.ts";
+import { GrantFile, signIn, TokenSource } from "../src/accounts/oauth.ts";
+import { bearerFetch, type Service, SignInRequired } from "../src/plugin.ts";
+import { vmToken } from "../src/plugins/gcp/index.ts";
 import { callContext } from "../src/tools.ts";
 
 /** An MCP service with its own sign-in: PKCE, one-hour tokens and refresh tokens that work once. */
@@ -158,14 +149,16 @@ const browser =
 let port = 27900;
 const connect = async (account: string) => {
 	const file = new GrantFile(directory, account);
-	await file.write(await signIn({ serverUrl: `${fake.origin}/mcp`, port: port++, open: browser() }));
+	const waiting = await signIn({ serverUrl: `${fake.origin}/mcp`, port: port++ });
+	browser()(waiting.url);
+	await file.write(await waiting.grant);
 	return file;
 };
 const url = () => `${fake.origin}/mcp`;
-const service = (): Service => ({
+const service = (fetchFn: typeof fetch = fetch): Service => ({
 	name: "fake",
 	title: "Fake",
-	connect: { url: url(), account: "fake" },
+	connect: { url: url(), fetch: fetchFn },
 	read: ["fetch"],
 	direct: ["add"],
 	write: ["create"],
@@ -173,10 +166,7 @@ const service = (): Service => ({
 });
 const open = async (account: string) => {
 	const source = new TokenSource(account, await connect(account));
-	return new McpService(
-		service(),
-		() => new StreamableHTTPClientTransport(new URL(url()), { fetch: source.fetchFor(url()) }),
-	);
+	return new McpService(service(source.fetchFor(url())));
 };
 
 test("signs in with PKCE and stores the grant for this user only", async () => {
@@ -190,11 +180,35 @@ test("signs in with PKCE and stores the grant for this user only", async () => {
 
 test("a callback with the wrong state or issuer is not accepted", async () => {
 	for (const extra of [{ state: "x" }, { iss: "https://evil.test" }] as Record<string, string>[]) {
-		await assert.rejects(
-			signIn({ serverUrl: `${fake.origin}/mcp`, port: port++, open: browser(extra), timeoutMs: 300 }),
-			/Hết thời gian/,
-		);
+		const waiting = await signIn({ serverUrl: url(), port: port++, timeoutMs: 300 });
+		browser(extra)(waiting.url);
+		await assert.rejects(waiting.grant, /Hết thời gian/);
 	}
+});
+
+test("a browser on another machine: the address it ended up at is enough", async () => {
+	const waiting = await signIn({ serverUrl: url(), port: port++ });
+	const sent = new URL(waiting.url).searchParams;
+	fake.codes.set("c0de", sent.get("code_challenge")!);
+	const back = `${sent.get("redirect_uri")}?code=c0de&state=`;
+	assert.equal(waiting.answer("không phải địa chỉ"), false);
+	assert.equal(waiting.answer(`${back}wrong`), false);
+	assert.equal(waiting.answer(` ${back}${sent.get("state")} `), true);
+	assert.ok(fake.access.has((await waiting.grant).accessToken));
+	const given = await signIn({ serverUrl: url(), port: port++ });
+	given.cancel();
+	await assert.rejects(given.grant);
+});
+
+test("the owner can be stricter than the plugin, and freer only about tools it does not know", () => {
+	const known = service();
+	const open = { ...known, others: "write" as const };
+	assert.deepEqual(
+		[accessOf(known, "fetch", "ask"), accessOf(known, "fetch", "off"), accessOf(known, "create", "read")],
+		["write", undefined, "write"],
+	);
+	assert.deepEqual([accessOf(known, "new"), accessOf(known, "new", "read")], [undefined, undefined]);
+	assert.deepEqual([accessOf(open, "new"), accessOf(open, "new", "read")], ["write", "read"]);
 });
 
 test("exposes only listed tools and marks writes", async () => {
@@ -232,10 +246,7 @@ test("services sharing an account refresh once, and the new refresh token is sav
 
 test("a token revoked early is replaced during the call", async () => {
 	const file = await connect("early");
-	const mcp = new McpService(
-		service(),
-		() => new StreamableHTTPClientTransport(new URL(url()), { fetch: new TokenSource("early", file).fetchFor(url()) }),
-	);
+	const mcp = new McpService(service(new TokenSource("early", file).fetchFor(url())));
 	await mcp.connect();
 	fake.access.delete((await file.read())!.accessToken);
 	const result = await mcp.tools[0]!.execute("1", {});
@@ -329,7 +340,14 @@ test("fixed keys and VM tokens", async () => {
 		return new Response(null, { status: 401 });
 	}) as typeof fetch;
 	await assert.rejects(
-		bearerFetch("https://a.test/mcp", fixedToken("linear", "k1"), refuse)("https://a.test/mcp"),
+		bearerFetch(
+			"https://a.test/mcp",
+			async (rejected) => {
+				if (rejected) throw new SignInRequired("linear");
+				return "k1";
+			},
+			refuse,
+		)("https://a.test/mcp"),
 		SignInRequired,
 	);
 	assert.deepEqual(seen, ["Bearer k1"], "a refused key is not tried again");
@@ -370,24 +388,11 @@ test("a local command gets no secrets from this process", async () => {
 				: { content: [{ type: "text", text: [process.env.TEST_SECRET, process.env.GIVEN].join() }] };
 			console.log(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }));
 		});`;
-	const mcp = new McpService(
-		service(),
-		() => new StdioClientTransport({ command: process.execPath, args: ["-e", script], env: { GIVEN: "yes" } }),
-	);
+	const mcp = new McpService({
+		...service(),
+		connect: { command: process.execPath, args: ["-e", script], env: { GIVEN: "yes" } },
+	});
 	await mcp.connect();
 	assert.deepEqual((await mcp.tools[0]!.execute("1", {})).content, [{ type: "text", text: ",yes" }]);
 	await mcp.close();
-});
-
-test("every service has its own name and never lists a tool twice", () => {
-	const services = allServices();
-	assert.equal(new Set(services.map((s) => s.name)).size, services.length);
-	for (const s of services) {
-		const all = [...s.read, ...(s.direct ?? []), ...(s.write ?? [])];
-		assert.equal(new Set(all).size, all.length, s.name);
-		assert.ok(
-			all.every((t) => `${s.name}__${t}`.length <= 64),
-			s.name,
-		);
-	}
 });

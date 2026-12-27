@@ -3,10 +3,10 @@ import { randomBytes } from "node:crypto";
 import { createModels, type Message } from "@earendil-works/pi-ai";
 import { type FauxResponseStep, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import pg from "pg";
-import type { Channel } from "../src/channel.ts";
 import { createPool, migrate } from "../src/db.ts";
 import { Engine, type EngineOptions } from "../src/engine/engine.ts";
-import { type Approval, Store } from "../src/store.ts";
+import type { ApprovalCard, Channel } from "../src/plugin.ts";
+import { Store } from "../src/store.ts";
 import { type Access, type CatalogTool, textResult } from "../src/tools.ts";
 
 const admin = process.env.TEST_DATABASE_URL ?? "postgres://postgres@127.0.0.1:55433/postgres";
@@ -37,7 +37,7 @@ export async function database(): Promise<{ store: Store; pool: pg.Pool; drop: (
 
 export class FakeChannel implements Channel {
 	readonly said: { thread: string; text: string }[] = [];
-	readonly cards: Approval[] = [];
+	readonly cards: ApprovalCard[] = [];
 	readonly closed: string[] = [];
 	readonly live_: string[] = [];
 	offline = false;
@@ -48,12 +48,12 @@ export class FakeChannel implements Channel {
 	live() {
 		return { update: (text: string) => void this.live_.push(text), end: async () => {} };
 	}
-	async askApproval(_home: string, a: Approval) {
+	async askApproval(_home: string, a: ApprovalCard) {
 		if (this.offline) throw new Error("offline");
 		this.cards.push(a);
 		return `card-${this.cards.length}`;
 	}
-	async closeApproval(_home: string, _a: Approval, outcome: string) {
+	async closeApproval(_home: string, _a: ApprovalCard, outcome: string) {
 		this.closed.push(outcome);
 	}
 	texts() {
@@ -69,6 +69,7 @@ export const tool = (
 	name,
 	label: name,
 	service: name.split("__")[0]!,
+	account: name.split("__")[0]!,
 	access,
 	description: `${name} tool`,
 	parameters: { type: "object", properties: { text: { type: "string" } } },
@@ -88,7 +89,13 @@ function assertPaired(messages: Message[]) {
 	}
 }
 
-export function setup(store: Store, options: Partial<EngineOptions> & { responses?: FauxResponseStep[] } = {}) {
+export function setup(
+	store: Store,
+	options: Partial<Omit<EngineOptions, "coreTools">> & {
+		responses?: FauxResponseStep[];
+		coreTools?: CatalogTool[];
+	} = {},
+) {
 	const faux = fauxProvider({ models: [{ id: "m", reasoning: true, contextWindow: 1_000_000 }] });
 	const models = createModels();
 	models.setProvider(faux.provider);
@@ -105,6 +112,7 @@ export function setup(store: Store, options: Partial<EngineOptions> & { response
 		},
 		persona: () => "Bạn là Linh Chi.",
 		...options,
+		coreTools: () => options.coreTools ?? [],
 		channel,
 	});
 	return { engine, channel, faux, requests };

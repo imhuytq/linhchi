@@ -1,21 +1,25 @@
 import type {
+	AccountInfo,
 	CostInfo,
 	MemoryInfo,
+	PluginInfo,
 	ProfileInfo,
-	ProfileSaved,
 	ScheduleInfo,
 	ScriptInfo,
 	SettingsInfo,
 } from "@linhchi/api";
 import { type Context, Hono } from "hono";
+import type { AccountRow, AccountStore, ToolChoice } from "../accounts/account-store.ts";
+import { type Accounts, NotPossible, needsSignIn } from "../accounts/accounts.ts";
+import { follow } from "../accounts/following.ts";
 import type { Scripts } from "../box/scripts.ts";
+import type { DeskStore } from "../desk/desk-store.ts";
+import { SKIPPED, skip } from "../desk/intake.ts";
 import { say } from "../i18n/say.ts";
 import { classify, MAX_LEN, type Memory } from "../memory/memory.ts";
-import { changeProfile, me, type Profile, saveProfile } from "../profile.ts";
+import { inWords, type Plugin } from "../plugin.ts";
+import { changeProfile, me, saveProfile } from "../profile.ts";
 import { isPast, planFrom, runsPerDay, type Schedule, type Schedules } from "../schedules/schedules.ts";
-import { follow, SOURCES } from "../schedules/watchers.ts";
-import type { DeskStore } from "../slack/desk-store.ts";
-import { SKIPPED, skip } from "../slack/intake.ts";
 import type { Spending } from "../spending.ts";
 import type { Store } from "../store.ts";
 import { line } from "../text.ts";
@@ -28,16 +32,10 @@ export interface Managed {
 	habits: DeskStore;
 	scripts: Scripts;
 	spending: Spending;
+	accounts: Accounts;
+	accountStore: AccountStore;
 	model: string;
-	/** Undefined when Slack cannot be followed. */
-	slack(): { liveSince: Date | undefined } | undefined;
-	services(): SettingsInfo["services"];
-	/** Whether a Google account is signed in. */
-	google: boolean;
 }
-
-/** Read once, when the app starts. */
-const AT_START: readonly (keyof Profile)[] = ["google", "slackKey", "ledger", "cloud"];
 
 const scheduleInfo = (s: Schedule): ScheduleInfo => ({
 	id: s.id,
@@ -160,47 +158,157 @@ export function manageApi(m: Managed): Hono {
 	});
 	api.post("/scripts/:name/remove", async (c) => done(c, await m.scripts.remove(c.req.param("name"))));
 
-	api.get("/settings", async (c) => {
-		const [on, skipped] = await Promise.all([m.store.watching(), m.store.setting<string[]>(SKIPPED)]);
-		const slack = m.slack();
-		const ready = { slack: slack !== undefined, google: m.google };
-		return c.json({
-			model: m.model,
-			sources: SOURCES.map((s) => ({
-				name: s.name,
-				title: say().sources[s.name],
-				on: on.has(s.name),
-				ready: ready[s.name],
-			})),
-			slackLive: slack?.liveSince?.toISOString() ?? null,
-			skipped: skipped ?? [],
-			services: m.services(),
-		} satisfies SettingsInfo);
-	});
+	api.get("/settings", (c) => c.json({ model: m.model } satisfies SettingsInfo));
 	api.get("/profile", (c) => c.json(me() satisfies ProfileInfo));
 	/** Changes the fields that are given. */
 	api.post("/profile", async (c) => {
 		const old = me();
 		const changed = changeProfile(await body(c), old);
 		if ("wrong" in changed) return refuse(c, say().profile[changed.wrong]);
-		const { profile } = changed;
-		await saveProfile(m.store, profile);
-		if (profile.timeZone !== old.timeZone) await m.schedules.replan();
-		const restart = AT_START.some((key) => JSON.stringify(profile[key]) !== JSON.stringify(old[key]));
-		return c.json({ restart } satisfies ProfileSaved);
-	});
-	api.post("/settings/sources/:name", async (c) => {
-		const source = SOURCES.find((s) => s.name === c.req.param("name"));
-		const { on } = await body(c);
-		if (!source || typeof on !== "boolean") return c.json({ error: "body" }, 400);
-		await follow(m.store, source.name, on);
+		await saveProfile(m.store, changed.profile);
+		if (changed.profile.timeZone !== old.timeZone) await m.schedules.replan();
 		return c.json({ ok: true });
 	});
-	api.post("/settings/skipped", async (c) => {
+
+	const { accounts, accountStore } = m;
+	const words = (value: Parameters<typeof inWords>[0] | undefined) => (value === undefined ? null : inWords(value));
+	const pluginInfo = async (p: Plugin): Promise<PluginInfo> => ({
+		id: p.id,
+		title: inWords(p.title),
+		about: inWords(p.about),
+		help: words(p.help),
+		unusable: words(p.unusable?.()),
+		fields: p.fields.map((f) => ({
+			key: f.key,
+			type: f.type,
+			label: inWords(f.label),
+			help: words(f.help),
+			options: (f.options ?? []).map((o) => ({ value: o.value, label: inWords(o.label) })),
+			optional: f.optional ?? false,
+			default: f.default ?? null,
+		})),
+		app: p.signIn?.app ? { help: inWords(p.signIn.app.help), ready: await accounts.hasApp(p.id) } : null,
+	});
+	const accountInfo = async (row: AccountRow): Promise<AccountInfo> => {
+		const plugin = accounts.plugin(row.plugin);
+		const open = accounts.open().find((a) => a.id === row.id);
+		const state = accounts.state(row.id);
+		const skipped = open?.parts.inbox ? await accountStore.state<string[]>(row.id, SKIPPED) : undefined;
+		return {
+			id: row.id,
+			plugin: row.plugin,
+			title: row.title,
+			enabled: row.enabled,
+			state,
+			said: say().accounts.states[state],
+			settings: row.settings,
+			secrets: plugin ? [...(await accounts.secretsOf(row.id, plugin))] : [],
+			signIn: plugin !== undefined && needsSignIn(plugin, row.settings),
+			signInProblem: accounts.signInProblem(row.id) ?? null,
+			following: open?.parts.inbox || open?.parts.watch || row.following ? row.following : null,
+			liveSince: open?.parts.inbox?.live?.since()?.toISOString() ?? null,
+			skipped: open?.parts.inbox ? (skipped ?? []) : null,
+			webhooks: Object.entries(open?.parts.webhooks ?? {})
+				.filter(([, hook]) => hook.secret)
+				.map(([name]) => `/webhooks/${row.id}/${name}`),
+			tools: (open?.services ?? []).flatMap((s) =>
+				s.offered.map((t) => ({
+					name: t.name,
+					title: t.title,
+					access: t.access ?? "off",
+					choice: row.tools[t.name] ?? null,
+					free: t.free,
+				})),
+			),
+		};
+	};
+	/** Does what the owner asked, or tells them why it cannot be done. */
+	const attempt = async (c: Context, work: () => Promise<Response>): Promise<Response> => {
+		try {
+			return await work();
+		} catch (error) {
+			if (error instanceof NotPossible) return refuse(c, error.message);
+			throw error;
+		}
+	};
+	const isObject = (value: unknown): value is Record<string, unknown> =>
+		typeof value === "object" && value !== null && !Array.isArray(value);
+	const short = (value: unknown, max: number) => (typeof value === "string" ? value.trim().slice(0, max) : "");
+
+	api.get("/plugins", async (c) => c.json({ plugins: await Promise.all(accounts.plugins.map(pluginInfo)) }));
+	/** The app that the owner registered with the service. */
+	api.post("/plugins/:id/app", async (c) => {
+		const { client_id, client_secret } = await body(c);
+		const app = { client_id: short(client_id, 500), client_secret: short(client_secret, 500) };
+		if (!app.client_id || !app.client_secret) return c.json({ error: "body" }, 400);
+		return attempt(c, async () => {
+			await accounts.setApp(c.req.param("id"), app);
+			return c.json({ ok: true });
+		});
+	});
+
+	api.get("/accounts", async (c) =>
+		c.json({ accounts: await Promise.all((await accountStore.all()).map(accountInfo)) }),
+	);
+	/** `name`: short, for every account of a plugin but one. */
+	api.post("/accounts", async (c) => {
+		const { plugin, name, title, fields } = await body(c);
+		if (typeof plugin !== "string" || !isObject(fields)) return c.json({ error: "body" }, 400);
+		return attempt(c, async () =>
+			c.json({ id: await accounts.add(plugin, short(name, 40), short(title, 60), fields) }, 201),
+		);
+	});
+	/** Changes what is given. */
+	api.post("/accounts/:id", async (c) => {
+		const { title, fields, enabled, tools } = await body(c);
+		const choices: ToolChoice[] = ["off", "ask", "read"];
+		const wrong =
+			(fields !== undefined && !isObject(fields)) ||
+			(enabled !== undefined && typeof enabled !== "boolean") ||
+			(tools !== undefined &&
+				(!isObject(tools) || !Object.values(tools).every((v) => v === null || choices.includes(v as ToolChoice))));
+		if (wrong) return c.json({ error: "body" }, 400);
+		return attempt(c, async () => {
+			await accounts.change(c.req.param("id"), {
+				...(title === undefined ? {} : { title: short(title, 60) }),
+				...(isObject(fields) ? { input: fields } : {}),
+				...(typeof enabled === "boolean" ? { enabled } : {}),
+				...(isObject(tools) ? { tools: tools as Record<string, ToolChoice | null> } : {}),
+			});
+			return c.json({ ok: true });
+		});
+	});
+	api.post("/accounts/:id/remove", (c) =>
+		attempt(c, async () => {
+			await accounts.remove(c.req.param("id"));
+			return c.json({ ok: true });
+		}),
+	);
+	/** Returns the address to open. When it worked, the account says so by itself. */
+	api.post("/accounts/:id/sign-in", (c) =>
+		attempt(c, async () => {
+			const { url, hint } = await accounts.signIn(c.req.param("id"));
+			return c.json({ url, hint });
+		}),
+	);
+	/** For a browser on another machine: the address that it ended up at. */
+	api.post("/accounts/:id/sign-in/finish", async (c) => {
+		const { address } = await body(c);
+		const ok = accounts.answer(c.req.param("id"), short(address, 5000));
+		return ok ? c.json({ ok: true }) : refuse(c, say().accounts.badAnswer);
+	});
+	api.post("/accounts/:id/following", async (c) => {
+		const { on } = await body(c);
+		if (typeof on !== "boolean") return c.json({ error: "body" }, 400);
+		return done(c, await follow(accountStore, c.req.param("id"), on));
+	});
+	/** Leaves a person or a #channel alone, or reads them again. */
+	api.post("/accounts/:id/skipped", async (c) => {
 		const { name, on } = await body(c);
 		if (typeof name !== "string" || !name.trim() || name.length > 100 || typeof on !== "boolean")
 			return c.json({ error: "body" }, 400);
-		await skip(m.store, name, on);
+		if (!(await accountStore.get(c.req.param("id")))) return missing(c);
+		await skip(accountStore, c.req.param("id"), name, on);
 		return c.json({ ok: true });
 	});
 

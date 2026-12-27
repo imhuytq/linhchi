@@ -8,6 +8,7 @@ import {
 	type LucideIcon,
 	MenuIcon,
 	MessageSquareIcon,
+	PlugIcon,
 	SettingsIcon,
 	ShieldCheckIcon,
 	TerminalIcon,
@@ -20,6 +21,7 @@ import { useApprovals, useConnected, useDesk, useEvents, useSession } from "@/li
 import { cn } from "@/lib/utils";
 import { Approvals } from "@/pages/approvals";
 import { Chats } from "@/pages/chats";
+import { ConnectionsPage } from "@/pages/connections";
 import { CostsPage } from "@/pages/costs";
 import { MemoryPage } from "@/pages/memory";
 import { SchedulesPage } from "@/pages/schedules";
@@ -36,6 +38,7 @@ const MORE: { to: string; icon: LucideIcon; name: keyof Words["nav"] }[] = [
 	{ to: "/memory", icon: BrainIcon, name: "memory" },
 	{ to: "/scripts", icon: TerminalIcon, name: "scripts" },
 	{ to: "/costs", icon: CoinsIcon, name: "costs" },
+	{ to: "/connections", icon: PlugIcon, name: "connections" },
 	{ to: "/settings", icon: SettingsIcon, name: "settings" },
 ];
 
@@ -141,6 +144,7 @@ function Shell({ assistant }: { assistant: string }) {
 						<Route path="/memory" element={<MemoryPage />} />
 						<Route path="/scripts" element={<ScriptsPage />} />
 						<Route path="/costs" element={<CostsPage />} />
+						<Route path="/connections" element={<ConnectionsPage />} />
 						<Route path="/settings" element={<SettingsPage />} />
 						<Route path="/more" element={<More />} />
 						<Route path="*" element={<Navigate to="/" replace />} />

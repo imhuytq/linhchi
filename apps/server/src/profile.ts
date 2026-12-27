@@ -3,16 +3,6 @@ import type { Store } from "./store.ts";
 
 export const LANGUAGES = ["vi", "en"] as const;
 export type Language = (typeof LANGUAGES)[number];
-export const GOOGLE_GROUPS = ["gmail", "calendar", "files"] as const;
-export type GoogleGroup = (typeof GOOGLE_GROUPS)[number];
-
-export interface GoogleAccount {
-	/** Short, as it appears in tool names: work, personal. */
-	name: string;
-	email: string;
-	groups: GoogleGroup[];
-}
-
 export interface Profile {
 	/** The assistant's name. */
 	assistant: string;
@@ -31,13 +21,6 @@ export interface Profile {
 	about: string;
 	/** What to write on a pull request to have bots review it. Empty: no such button. */
 	reviewBots: string;
-	google: GoogleAccount[];
-	/** File in secrets/ with the Slack user token. */
-	slackKey: string;
-	/** An ezBookkeeping server: its MCP address, and where the owner opens it. */
-	ledger: { url: string; web: string } | null;
-	/** Google Cloud, read as a service account from a virtual machine there. */
-	cloud: { project: string; serviceAccount: string } | null;
 }
 
 const KEY = "profile";
@@ -54,10 +37,6 @@ export const DEFAULT: Profile = {
 	closes: "18:00",
 	about: "",
 	reviewBots: "@claude review",
-	google: [],
-	slackKey: "slack-user-token",
-	ledger: null,
-	cloud: null,
 };
 
 let current = DEFAULT;
@@ -94,10 +73,6 @@ const name = (value: unknown) => {
 	const clean = text(value, 40);
 	return clean && /^[\p{L}\p{M}\p{N} .'’-]+$/u.test(clean) ? clean : undefined;
 };
-const url = (value: unknown) => {
-	const parsed = typeof value === "string" ? URL.parse(value.trim()) : null;
-	return parsed && /^https?:$/.test(parsed.protocol) && !parsed.username ? parsed.href : undefined;
-};
 const zone = (value: unknown) => {
 	try {
 		return typeof value === "string" ? new Intl.DateTimeFormat("en", { timeZone: value }) && value : undefined;
@@ -124,31 +99,6 @@ const CHECKS: { [K in keyof Profile]: (value: unknown) => Profile[K] | undefined
 	closes: (v) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(String(v)) ? String(v) : undefined),
 	about: (v) => text(v, 4000, 0),
 	reviewBots: (v) => text(v, 200, 0),
-	google: (v) => {
-		if (!Array.isArray(v) || v.length > 10) return undefined;
-		const accounts = v.flatMap((a): GoogleAccount[] => {
-			const groups = GOOGLE_GROUPS.filter((g) => isObject(a) && Array.isArray(a.groups) && a.groups.includes(g));
-			if (!isObject(a) || groups.length === 0) return [];
-			if (!/^[a-z][a-z0-9]{0,19}$/.test(String(a.name)) || !/^[^\s@<>]+@[^\s@<>]+$/.test(String(a.email))) return [];
-			return [{ name: String(a.name), email: String(a.email).toLowerCase(), groups }];
-		});
-		const names = new Set(accounts.map((a) => a.name));
-		return accounts.length === v.length && names.size === v.length ? accounts : undefined;
-	},
-	slackKey: (v) => (/^[a-z0-9][a-z0-9-]{0,60}$/.test(String(v)) ? String(v) : undefined),
-	ledger: (v) => {
-		if (v === null) return null;
-		const [api, web] = isObject(v) ? [url(v.url), url(v.web)] : [];
-		return api && web ? { url: api, web } : undefined;
-	},
-	cloud: (v) => {
-		if (v === null) return null;
-		if (!isObject(v) || !/^[a-z][a-z0-9-]{4,29}$/.test(String(v.project))) return undefined;
-		const account = String(v.serviceAccount);
-		return /^[a-z0-9-]+@[a-z0-9-]+\.iam\.gserviceaccount\.com$/.test(account)
-			? { project: String(v.project), serviceAccount: account }
-			: undefined;
-	},
 };
 
 /** `base` with the given fields changed, or the first field that cannot be used. */

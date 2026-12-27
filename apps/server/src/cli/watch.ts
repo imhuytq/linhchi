@@ -1,20 +1,18 @@
-/** Shows which sources are followed all the time, and turns them on or off. The running app notices within seconds. */
+/** Shows which accounts are followed all the time, and turns that on or off. The running app notices within seconds. */
+import { AccountStore } from "../accounts/account-store.ts";
+import { follow } from "../accounts/following.ts";
 import { say } from "../i18n/say.ts";
 import { openDatabase } from "../open.ts";
-import { follow, SOURCES } from "../schedules/watchers.ts";
 
-const [command = "list", name = ""] = process.argv.slice(2);
-const { pool, store } = await openDatabase();
-if (command !== "list") {
-	const source = SOURCES.find((s) => s.name === name);
-	if (!["on", "off"].includes(command) || !source) {
-		console.error(say().cli.watchUsage(SOURCES.map((s) => s.name).join(", ")));
-		process.exit(1);
-	}
-	await follow(store, source.name, command === "on");
+const [command = "list", id = ""] = process.argv.slice(2);
+const { pool } = await openDatabase();
+const store = new AccountStore(pool);
+const words = say().cli;
+if (command !== "list" && (!["on", "off"].includes(command) || !(await follow(store, id, command === "on")))) {
+	console.error(words.watchUsage((await store.all()).map((r) => r.id).join(", ") || say().none));
+	process.exit(1);
 }
-const on = await store.watching();
-const words = say();
-for (const s of SOURCES)
-	console.log(`${s.name.padEnd(8)} ${on.has(s.name) ? words.cli.on : words.cli.off}  ${words.sources[s.name]}`);
+const rows = await store.all();
+if (rows.length === 0) console.log(words.noAccounts);
+for (const r of rows) console.log(`${r.id.padEnd(24)} ${r.following ? words.on : words.off}  ${r.title}`);
 await pool.end();

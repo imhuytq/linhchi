@@ -1,35 +1,23 @@
-/** Connects to every service that has a credential here and compares its tools with the lists in services.ts. Reads no data. */
-import { openServices } from "../app.ts";
+/** Opens every account and compares the tools of its services with what the plugin expects. Reads no data. */
 import { say } from "../i18n/say.ts";
-import { errorKind } from "../log.ts";
-import { openDatabase } from "../open.ts";
-import { allServices } from "../services/services.ts";
+import { openAccounts, openDatabase } from "../open.ts";
 
-await openDatabase();
-const { services } = await openServices();
-const results = await Promise.all(
-	services.map(async (s) => {
-		const { read, direct = [], write = [] } = s.service;
-		try {
-			await s.connect();
-			const have = new Set(s.tools.map((t) => t.name));
-			const missing = [...read, ...direct, ...write].filter((t) => !have.has(`${s.service.name}__${t}`.slice(0, 64)));
-			return `${missing.length ? "⚠️" : "✅"} ${s.service.name}: ${say().cli.tools(s.tools.length, missing.join(", "))}`;
-		} catch (error) {
-			return `❌ ${s.service.name}: ${errorKind(error)}`;
-		} finally {
-			await s.close();
-		}
-	}),
-);
-console.log(results.join("\n"));
-const open = new Set(services.map((s) => s.service.name));
-console.log(
-	say().cli.notConnected(
-		allServices()
-			.filter((s) => !open.has(s.name))
-			.map((s) => s.name)
-			.join(", ") || say().none,
-	),
-);
-process.exit(results.some((r) => !r.startsWith("✅")) ? 1 : 0);
+const { pool } = await openDatabase();
+const { accounts, accountStore } = await openAccounts(pool);
+await accounts.start();
+let ok = true;
+const rows = await accountStore.all();
+if (rows.length === 0) console.log(say().cli.noAccounts);
+for (const { id } of rows) {
+	const state = accounts.state(id);
+	const services = accounts.open().find((a) => a.id === id)?.services ?? [];
+	const missing = services.flatMap((s) => s.missing);
+	const good = (state === "ready" && missing.length === 0) || state === "off";
+	ok &&= good;
+	const count = services.reduce((n, s) => n + s.tools.length, 0);
+	const tools = services.length > 0 && state === "ready" ? `, ${say().cli.tools(count, missing.join(", "))}` : "";
+	console.log(`${good ? "✅" : state === "ready" ? "⚠️" : "❌"} ${id}: ${say().accounts.states[state]}${tools}`);
+}
+await accounts.close();
+await pool.end();
+process.exit(ok ? 0 : 1);

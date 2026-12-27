@@ -85,7 +85,11 @@ function Mine({ text, note }: { text: string; note: string }) {
 
 function Said({ message: m }: { message: MessageInfo }) {
 	const words = say().chat;
-	const source = m.origin === "bank" ? words.bank : m.origin === "schedule" ? words.schedule : undefined;
+	const source = m.origin?.startsWith("event:")
+		? words.event(m.origin.slice(6))
+		: m.origin === "schedule"
+			? words.schedule
+			: undefined;
 	if (m.role === "user" && !source) return <Mine text={m.text} note={when(m.at)} />;
 	if (source || m.origin === "notice")
 		return (

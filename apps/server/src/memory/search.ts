@@ -1,8 +1,8 @@
 import type pg from "pg";
+import type { Item } from "../desk/desk-store.ts";
+import type { ItemKind } from "../desk/triage.ts";
 import { say } from "../i18n/say.ts";
 import { errorKind, log } from "../log.ts";
-import type { Item } from "../slack/desk-store.ts";
-import type { ItemKind } from "../slack/triage.ts";
 import { line } from "../text.ts";
 import { addDays, at, isDay, local } from "../time.ts";
 import { type CatalogTool, textResult } from "../tools.ts";
@@ -94,7 +94,7 @@ export class Search {
 		};
 	}
 
-	/** Requests and messages from Slack, open and closed. */
+	/** Requests and messages from others, open and closed. */
 	items(q: ItemQuery): Promise<Found<FoundItem>> {
 		return this.#find(
 			`select i.id, i.created_at as at, i.words || words(coalesce(t.title, '')) as main, i.alias_words as extra
@@ -124,7 +124,7 @@ export class Search {
 				and r.answer_words is not null order by r.id limit 1) a on true`;
 		return this.#find(
 			`select i.id, i.created_at as at, i.words || a.answer_words as main, '{}'::text[] as extra
-			 from inbox i ${answer("r.answer_words")} where i.origin <> 'bank'`,
+			 from inbox i ${answer("r.answer_words")} where i.origin not like 'event:%'`,
 			`select i.id, i.created_at, i.text as question, t.title,
 				(select string_agg(c->>'text', ' ') from json_array_elements(a.payload->'content') c where c->>'type' = 'text') as answer
 			 from inbox i join threads t on t.id = i.thread_id ${answer("r.payload")} where i.id = any($1)`,
@@ -167,8 +167,8 @@ function section<T>(name: string, found: Found<T>, describe: (row: T) => string)
 	];
 }
 
-/** `link`: the address of a request on Slack. */
-export function searchTool(search: Search, link?: (item: Item) => Promise<string>): CatalogTool {
+/** `link`: the address of the message that asked; undefined while its account is closed. */
+export function searchTool(search: Search, link?: (item: Item) => Promise<string | undefined>): CatalogTool {
 	return {
 		name: "search_memory",
 		label: say().tools.searchMemory,
@@ -176,10 +176,10 @@ export function searchTool(search: Search, link?: (item: Item) => Promise<string
 		access: "read",
 		ownerOnly: true,
 		description:
-			"Searches everything that was recorded: requests = requests and messages from Slack, waiting and done, who asked for what and how it ended; " +
+			"Searches everything that was recorded: requests = requests and messages from others, waiting and done, who asked for what and how it ended; " +
 			"notes = notes about the owner and their work; chats = what the owner asked you before and what you answered. " +
 			"Use it first when the owner asks about the past. Results are ranked and rare words count more, so do add " +
-			"synonyms and English words. Slack is only covered since the owner turned on following it.",
+			"synonyms and English words. An inbox is only covered since the owner turned on following it.",
 		parameters: {
 			type: "object",
 			properties: {
@@ -230,7 +230,8 @@ export function searchTool(search: Search, link?: (item: Item) => Promise<string
 				await Promise.all(
 					items.rows.map(async (i) => {
 						try {
-							links.set(i.id, await link(i));
+							const url = await link(i);
+							if (url) links.set(i.id, url);
 						} catch (error) {
 							log("search.no_link", { error: errorKind(error) });
 						}

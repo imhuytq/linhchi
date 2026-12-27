@@ -1,16 +1,14 @@
-import { Readable } from "node:stream";
-import type { ReadableStream } from "node:stream/web";
 import type pg from "pg";
 import { lineDiff } from "../diff.ts";
 import { say } from "../i18n/say.ts";
 import { log } from "../log.ts";
+import type { CodeHost, FileChange, Git } from "../plugin.ts";
 import { me } from "../profile.ts";
 import { looksSecret } from "../text.ts";
 import { type CatalogTool, Refusal, textResult } from "../tools.ts";
 import type { Box } from "./box.ts";
 import { boxed } from "./scripts.ts";
 
-const API = "https://api.github.com/";
 const MAX_FILES = 60;
 const MAX_BYTES = 3_000_000;
 /** A longer diff is left off the card, which then says so. */
@@ -18,13 +16,6 @@ const MAX_DIFF = 7_000;
 const PUSH = "box__push_code";
 const SHA = /^[0-9a-f]{40}$/;
 
-interface FileChange {
-	path: string;
-	/** Undefined: the file is removed. */
-	mode?: "100644" | "100755" | "120000";
-	/** Base64. */
-	content?: string;
-}
 interface Push {
 	id: number;
 	repo: string;
@@ -78,109 +69,6 @@ for (let i = 0; i + 1 < raw.length; i += 2) {
 }
 console.log("\\n" + JSON.stringify({ base, files }));`;
 
-/** The part of GitHub needed to fetch code and add a commit. `fetchFn` adds the token, which never enters the box. */
-export class GitHub {
-	readonly #fetch: typeof fetch;
-	readonly #plain: typeof fetch;
-	constructor(fetchFn: typeof fetch, plain: typeof fetch = fetch) {
-		this.#fetch = fetchFn;
-		this.#plain = plain;
-	}
-
-	#send(path: string, init: RequestInit = {}): Promise<Response> {
-		return this.#fetch(API + path, {
-			signal: AbortSignal.timeout(60_000),
-			...init,
-			headers: { accept: "application/vnd.github+json", "user-agent": "personal-assistant", ...init.headers },
-		});
-	}
-
-	/** Undefined when there is no such thing. */
-	// biome-ignore lint/suspicious/noExplicitAny: the shape depends on the path.
-	async #json(path: string, body?: object, method = "POST"): Promise<any> {
-		const response = await this.#send(path, body ? { method, body: JSON.stringify(body) } : {});
-		if (response.status === 404 && !body) return undefined;
-		if (!response.ok) {
-			await response.body?.cancel();
-			throw new Refusal(
-				response.status === 403 || response.status === 404
-					? "GitHub refused: this sign-in may not write to the repository."
-					: `GitHub refused (status ${response.status}).`,
-			);
-		}
-		return response.json();
-	}
-
-	/** Its default branch, and the commit that `ref` stands for. */
-	async at(repo: string, ref?: string): Promise<{ main: string; ref: string; sha: string }> {
-		const about = await this.#json(`repos/${repo}`);
-		if (!about) throw new Refusal("There is no such repository, or this sign-in cannot see it.");
-		const main = about.default_branch as string;
-		const commit = await this.#json(`repos/${repo}/commits/${encodeURIComponent(ref ?? main)}`).catch((error) => {
-			if (error instanceof Refusal && error.message.includes("422")) return undefined;
-			throw error;
-		});
-		if (!commit) throw new Refusal(`There is no branch or commit “${ref}”.`);
-		return { main, ref: ref ?? main, sha: commit.sha };
-	}
-
-	/** The last commit of a branch; undefined when there is no such branch. */
-	async head(repo: string, branch: string): Promise<string | undefined> {
-		const found = await this.#json(`repos/${repo}/branches/${encodeURIComponent(branch)}`);
-		if (found?.protected)
-			throw new Refusal(`The branch ${branch} is protected. Use a new branch and open a pull request.`);
-		return found?.commit.sha;
-	}
-
-	/** The files of a commit as a compressed tar. */
-	async archive(repo: string, sha: string): Promise<Readable> {
-		// GitHub answers with an address elsewhere that carries its own short-lived key; the token must not follow.
-		const link = await this.#link(`repos/${repo}/tarball/${sha}`);
-		const response = await this.#plain(link, { redirect: "error", signal: AbortSignal.timeout(300_000) });
-		if (!response.ok || !response.body) throw new Refusal("The code could not be downloaded from GitHub.");
-		return Readable.fromWeb(response.body as ReadableStream);
-	}
-
-	async #link(path: string): Promise<string> {
-		const response = await this.#send(path, { redirect: "manual" });
-		const url = response.headers.get("location") ?? "";
-		await response.body?.cancel();
-		if (!url.startsWith("https://codeload.github.com/"))
-			throw new Refusal("The code could not be downloaded from GitHub.");
-		return url;
-	}
-
-	/** Undefined when the commit has no such file. */
-	async file(repo: string, sha: string, path: string): Promise<Buffer | undefined> {
-		const response = await this.#send(`repos/${repo}/contents/${escaped(path)}?ref=${sha}`, {
-			headers: { accept: "application/vnd.github.raw+json" },
-		});
-		if (response.ok) return Buffer.from(await response.arrayBuffer());
-		await response.body?.cancel();
-		if (response.status === 404) return undefined;
-		throw new Refusal(`GitHub refused (status ${response.status}).`);
-	}
-
-	/** Adds one commit on top of `parent`. Never moves a branch any other way than forward. */
-	async push(p: Pick<Push, "repo" | "branch" | "is_new" | "parent" | "message" | "files">): Promise<string> {
-		const git = `repos/${p.repo}/git`;
-		const tree = [];
-		for (const f of p.files) {
-			const sha = f.mode ? (await this.#json(`${git}/blobs`, { content: f.content, encoding: "base64" })).sha : null;
-			tree.push({ path: f.path, mode: f.mode ?? "100644", type: "blob", sha });
-		}
-		const base = await this.#json(`${git}/commits/${p.parent}`);
-		if (!base) throw new Refusal("GitHub no longer has the commit this is based on.");
-		const made = await this.#json(`${git}/trees`, { base_tree: base.tree.sha, tree });
-		const commit = await this.#json(`${git}/commits`, { message: p.message, tree: made.sha, parents: [p.parent] });
-		if (p.is_new) await this.#json(`${git}/refs`, { ref: `refs/heads/${p.branch}`, sha: commit.sha });
-		else await this.#json(`${git}/refs/${escaped(`heads/${p.branch}`)}`, { sha: commit.sha, force: false }, "PATCH");
-		return commit.sha;
-	}
-}
-
-const escaped = (path: string) => path.split("/").map(encodeURIComponent).join("/");
-
 function repoOf(value: unknown): string {
 	const repo = String(value);
 	if (!/^[\w-]+\/[\w.-]+$/.test(repo) || /\/\.{1,2}$/.test(repo)) throw new Refusal("repo must look like owner/name.");
@@ -230,8 +118,8 @@ const linesOf = (file?: Buffer): string[] => {
 	return text.endsWith("\n") ? text.slice(0, -1).split("\n") : `${text} ${say().code.noNewline}`.split("\n");
 };
 
-/** The part of the card about the files: compared with GitHub itself, not with what the box says was there. */
-async function summarize(github: GitHub, repo: string, base: string, files: FileChange[]) {
+/** The part of the card about the files: compared with the host itself, not with what the box says was there. */
+async function summarize(git: Git, repo: string, base: string, files: FileChange[]) {
 	const words = say().code;
 	const kept: FileChange[] = [];
 	const lines: string[] = [];
@@ -239,7 +127,7 @@ async function summarize(github: GitHub, repo: string, base: string, files: File
 	const warnings: string[] = [];
 	let [added, removed] = [0, 0];
 	for (const f of files) {
-		const old = await github.file(repo, base, f.path);
+		const old = await git.file(repo, base, f.path);
 		const now = f.mode ? Buffer.from(f.content!, "base64") : undefined;
 		if (!old && !now) continue;
 		kept.push(f);
@@ -288,7 +176,17 @@ export const branchPrefix = (assistant: string) =>
 		.replace(/[^a-z0-9]/gi, "")
 		.toLowerCase() || "assistant";
 
-export function codeTools(pool: pg.Pool, box: Pick<Box, "run">, github: GitHub): CatalogTool[] {
+/** `hostOf`: the account that can see a repository. */
+export function codeTools(
+	pool: pg.Pool,
+	box: Pick<Box, "run">,
+	hostOf: (repo: string) => Promise<CodeHost | undefined>,
+): CatalogTool[] {
+	const host = async (repo: string): Promise<CodeHost> => {
+		const found = await hostOf(repo);
+		if (!found) throw new Refusal("No connected account can see this repository.");
+		return found;
+	};
 	const pushOf = async (id: unknown): Promise<Push | undefined> =>
 		(await pool.query("select * from pushes where id = $1", [Number(id)])).rows[0];
 	const card = (p: Push) => {
@@ -310,7 +208,7 @@ export function codeTools(pool: pg.Pool, box: Pick<Box, "run">, github: GitHub):
 			access: "direct",
 			ownerOnly: true,
 			description:
-				"Download a GitHub repository into the box to read, change and test it (clone, checkout). The code goes to /work/repos/<owner>/<repo>, " +
+				"Download a repository into the box to read, change and test it (clone, checkout). The code goes to /work/repos/<owner>/<repo>, " +
 				"without its history. To add to an existing branch or pull request, ref must be that branch. Then change and test it with run_script.",
 			parameters: {
 				type: "object",
@@ -328,9 +226,10 @@ export function codeTools(pool: pg.Pool, box: Pick<Box, "run">, github: GitHub):
 			execute: (_id, args: Record<string, unknown>, signal) =>
 				boxed(async () => {
 					const repo = repoOf(args.repo);
-					const { ref, sha } = await github.at(repo, args.ref ? String(args.ref) : undefined);
+					const { git } = await host(repo);
+					const { ref, sha } = await git.at(repo, args.ref ? String(args.ref) : undefined);
 					const { code, out } = await box.run(["sh", "-c", UNPACK, "sh", repo, sha, args.replace ? "replace" : ""], {
-						stdin: await github.archive(repo, sha),
+						stdin: await git.archive(repo, sha),
 						seconds: 300,
 						...(signal ? { signal } : {}),
 					});
@@ -353,7 +252,7 @@ export function codeTools(pool: pg.Pool, box: Pick<Box, "run">, github: GitHub):
 			access: "direct",
 			ownerOnly: true,
 			description:
-				"Collect the changes made in the box into one commit, ready for push_code. Nothing goes to GitHub yet. It takes the files as they are now; " +
+				"Collect the changes made in the box into one commit, ready for push_code. Nothing leaves the box yet. It takes the files as they are now; " +
 				"call it again after further changes. Files in .gitignore are left out.",
 			parameters: {
 				type: "object",
@@ -383,15 +282,16 @@ export function codeTools(pool: pg.Pool, box: Pick<Box, "run">, github: GitHub):
 					);
 					if (code !== 0) throw new Refusal("The box has no code of this repository. Call get_code first.");
 					const { base, files } = changesOf(out);
-					const { main } = await github.at(repo, base);
+					const { git } = await host(repo);
+					const { main } = await git.at(repo, base);
 					if (branch === main)
 						throw new Refusal(`${main} is the default branch. Use a new branch and open a pull request.`);
-					const head = await github.head(repo, branch);
+					const head = await git.head(repo, branch);
 					if (head && head !== base)
 						throw new Refusal(
 							`The branch ${branch} exists and does not end at the commit that the code in the box is based on. Fetch the code again with that branch as ref, or choose another name.`,
 						);
-					const { files: kept, text, diff } = await summarize(github, repo, base, files);
+					const { files: kept, text, diff } = await summarize(git, repo, base, files);
 					if (kept.length === 0) throw new Refusal("There is nothing to push.");
 					const { rows } = await pool.query(
 						`insert into pushes (repo, branch, is_new, parent, message, files, summary, diff)
@@ -410,8 +310,8 @@ export function codeTools(pool: pg.Pool, box: Pick<Box, "run">, github: GitHub):
 			access: "write",
 			ownerOnly: true,
 			description:
-				"Push the prepared commit to a branch on GitHub. It is pushed once the owner approves the card. Never to the default branch, and never rewriting history. " +
-				"Afterwards open a pull request with the GitHub tools if the owner wants one.",
+				"Push the prepared commit to a branch of the repository. It is pushed once the owner approves the card. Never to the default branch, and never rewriting history. " +
+				"Afterwards open a pull request with the tools of that service if the owner wants one.",
 			parameters: {
 				type: "object",
 				properties: { id: { type: "integer", description: "The id returned by prepare_push" } },
@@ -428,14 +328,15 @@ export function codeTools(pool: pg.Pool, box: Pick<Box, "run">, github: GitHub):
 				boxed(async () => {
 					const p = await pushOf(args.id);
 					if (!p || p.pushed) throw new Refusal("This id can no longer be used.");
+					const { git, branchUrl } = await host(p.repo);
 					// The default branch may have been renamed since.
-					if ((await github.at(p.repo, p.parent)).main === p.branch)
+					if ((await git.at(p.repo, p.parent)).main === p.branch)
 						throw new Refusal("This is the default branch, so it was not pushed.");
-					const sha = await github.push(p);
+					const sha = await git.push(p);
 					await pool.query("update pushes set pushed = $2, files = '[]' where id = $1", [p.id, sha]);
 					log("code.pushed", { files: p.files.length });
 					return textResult(
-						`Pushed ${sha.slice(0, 7)} to ${p.branch}: https://github.com/${p.repo}/tree/${escaped(p.branch)}. ` +
+						`Pushed ${sha.slice(0, 7)} to ${p.branch}: ${branchUrl(p.repo, p.branch)}. ` +
 							"For further changes on this branch, call get_code again with that branch as ref and replace.",
 					);
 				}),

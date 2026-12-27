@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import type { Server } from "node:http";
 import { serve } from "@hono/node-server";
 import type { ApprovalInfo, DeskInfo, MessageList, ServerEvent, SessionInfo, ThreadList } from "@linhchi/api";
@@ -20,11 +19,11 @@ import { COOKIE, openSession, SESSION_SECONDS, same, validSession } from "./sess
 import { webPage } from "./web.ts";
 
 const UUID = /^[0-9a-f-]{36}$/;
-const HOUR = 3600_000;
 
 export function createHttp(
 	config: HttpConfig,
-	app: Pick<App, "engine" | "store" | "noticeThread"> & Partial<Pick<App, "desk" | "managed">>,
+	app: Pick<App, "engine" | "store" | "noticeThread"> &
+		Partial<Pick<App, "accounts" | "desk" | "managed" | "onAccounts">>,
 	keys?: JWTVerifyGetKey,
 ): Hono {
 	const { engine, store, desk } = app;
@@ -59,30 +58,24 @@ export function createHttp(
 	});
 	http.get("/health", (c) => c.text("ok"));
 
-	const { bankSecret } = config;
-	if (bankSecret) {
-		let recent: number[] = [];
-		// Address, header and body are those of the shortcut on the phone.
-		http.post("/webhooks/bank-sms", bodyLimit({ maxSize: 16_384 }), async (c) => {
-			if (access && !(await accessToken(c, access.webhookAudience))) return c.notFound();
-			if (!same(c.req.header("x-gitlab-token"), bankSecret)) return c.notFound();
-			const now = Date.now();
-			recent = recent.filter((t) => now - t < 60_000);
-			if (recent.length >= 20) return c.json({ error: "rate" }, 429);
-			recent.push(now);
-			const text = bankMessage(await body(c));
-			if (!text) return c.json({ error: "body" }, 400);
-			// The phone sends no id. The same words within the hour are the same notification sent again.
-			const hour = Math.floor(now / HOUR);
-			await engine.receive(
-				await app.noticeThread(),
-				`bank:${hour}:${createHash("sha256").update(text).digest("hex")}`,
-				text,
-				"bank",
-			);
-			return c.json({ ok: true }, 202);
-		});
-	}
+	const recent = new Map<string, number[]>();
+	/** Everything that is wrong looks the same from outside: there is nothing here. */
+	http.post("/webhooks/:account/:name", bodyLimit({ maxSize: 64_000 }), async (c) => {
+		if (access && !(await accessToken(c, access.webhookAudience))) return c.notFound();
+		const id = c.req.param("account");
+		const hooks = app.accounts?.open().find((a) => a.id === id)?.parts.webhooks ?? {};
+		const hook = Object.hasOwn(hooks, c.req.param("name")) ? hooks[c.req.param("name")] : undefined;
+		const key = c.req.header("x-gitlab-token") ?? c.req.header("authorization")?.replace(/^Bearer /i, "");
+		if (!hook || hook.secret.length < 32 || !same(key, hook.secret)) return c.notFound();
+		const now = Date.now();
+		const last = (recent.get(id) ?? []).filter((t) => now - t < 60_000);
+		if (last.length >= 20) return c.json({ error: "rate" }, 429);
+		recent.set(id, [...last, now]);
+		const message = hook.read(await body(c), new Date(now));
+		if (!message) return c.json({ error: "body" }, 400);
+		await engine.receive(await app.noticeThread(), `${id}:${message.key}`, message.text, `event:${id}`);
+		return c.json({ ok: true }, 202);
+	});
 
 	if (!access && !config.apiToken) return http;
 	const isOwner = async (c: Context): Promise<boolean> => {
@@ -138,11 +131,16 @@ export function createHttp(
 	}
 	api.use(owner, bodyLimit({ maxSize: 200_000 }));
 
+	/** What the owner calls the account that shows a conversation, as far as it is open. */
+	const channelOf = (home: string | null) => {
+		const id = home?.split(":")[0];
+		return id === undefined ? null : (app.accounts?.open().find((a) => a.id === id)?.row.title ?? id);
+	};
 	api.get("/threads", async (c) =>
 		c.json({
 			threads: (await store.listThreads(200)).map(({ home, lastAt, ...t }) => ({
 				...t,
-				telegram: home !== null,
+				channel: channelOf(home),
 				lastAt: lastAt?.toISOString() ?? null,
 			})),
 			notices: await app.noticeThread(),
@@ -175,7 +173,7 @@ export function createHttp(
 		if (typeof text !== "string" || !text.trim() || typeof key !== "string" || !UUID.test(key))
 			return c.json({ error: "body" }, 400);
 		if (request !== undefined && !Number.isSafeInteger(request)) return c.json({ error: "body" }, 400);
-		// The same words as for a reply to the card on Telegram.
+		// The same words as for a reply to the card in a channel.
 		await engine.receive(c.req.param("id"), `web:${key}`, request ? `[↩ R${request}] ${text}` : text);
 		return c.json({ ok: true }, 202);
 	});
@@ -218,7 +216,7 @@ export function createHttp(
 			return topic ? c.json(topic) : c.json({ error: "not_found" }, 404);
 		});
 		api.get("/requests/:id/choices", async (c) => c.json({ choices: await desk.choices(number(c)) }));
-		/** The buttons of the cards on Telegram, by the same data. `said`: what to tell the owner. */
+		/** The buttons of the cards in a channel, by the same data. `said`: what to tell the owner. */
 		api.post("/desk/press", async (c) => {
 			const { data } = await body(c);
 			if (typeof data !== "string") return c.json({ error: "body" }, 400);
@@ -244,7 +242,11 @@ export function createHttp(
 				else queue.push(event);
 				wake();
 			};
-			const leave = [engine.subscribe(add), desk?.subscribe(() => add({ type: "desk" }))];
+			const leave = [
+				engine.subscribe(add),
+				desk?.subscribe(() => add({ type: "desk" })),
+				app.onAccounts?.(() => add({ type: "accounts" })),
+			];
 			stream.onAbort(() => wake());
 			try {
 				await stream.writeSSE({ event: "ready", data: "{}" });
@@ -276,27 +278,6 @@ export function createHttp(
 function fromHere(c: Context): boolean {
 	const origin = c.req.header("origin");
 	return !origin || URL.parse(origin)?.host === c.req.header("host");
-}
-
-/** The notification as data for the model; undefined when there is none. */
-function bankMessage(message: Record<string, unknown>): string | undefined {
-	const { original_notification: original, extracted_info: extracted, app } = message;
-	if (typeof original !== "string" || !original.trim()) return undefined;
-	const guess =
-		extracted === undefined || extracted === null
-			? undefined
-			: typeof extracted === "string"
-				? extracted
-				: JSON.stringify(extracted);
-	return JSON.stringify(
-		{
-			app: typeof app === "string" ? app.slice(0, 100) : undefined,
-			original: original.slice(0, 4000),
-			guess: guess?.slice(0, 1500),
-		},
-		null,
-		1,
-	);
 }
 
 export async function serveHttp(config: HttpConfig, app: App): Promise<{ port: number; close(): Promise<void> }> {

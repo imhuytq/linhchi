@@ -359,7 +359,7 @@ export function scheduleTool(schedules: Schedules, probes: Pick<Probes, "tool" |
 		ownerOnly: true,
 		description:
 			"The owner's schedules with you: a reminder, work you do by yourself and report on, or something you watch and only mention when it changes. " +
-			"Not the meetings in Google Calendar. list = show, add, change, remove = delete for good, pause = turn off, " +
+			"Not the meetings in a calendar. list = show, add, change, remove = delete for good, pause = turn off, " +
 			"resume = turn on, run = try it now. Add, change, delete, turn on or off only when the owner says so. " +
 			"When it runs, you can only read services and report; you cannot write or send. Results go to the conversation for notices.",
 		parameters: {
@@ -406,7 +406,7 @@ export function scheduleTool(schedules: Schedules, probes: Pick<Probes, "tool" |
 					type: "string",
 					description: "For watch. When to stop, such as 'the PR is merged'. The schedule then deletes itself",
 				},
-				with_requests: { type: "boolean", description: "Also send the list of Slack requests that wait for the owner" },
+				with_requests: { type: "boolean", description: "Also send the list of requests that wait for the owner" },
 			},
 			required: ["action"],
 			additionalProperties: false,

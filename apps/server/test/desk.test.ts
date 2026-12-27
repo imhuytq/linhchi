@@ -2,22 +2,30 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { fauxAssistantMessage as say } from "@earendil-works/pi-ai/providers/faux";
 import type { DeskInfo, TopicDetail } from "@linhchi/api";
-import { type Board, type BoardCard, HomeGone } from "../src/channel.ts";
+import { AccountStore } from "../src/accounts/account-store.ts";
 import { createHttp } from "../src/channels/http.ts";
+import { Desk } from "../src/desk/desk.ts";
+import { DeskStore } from "../src/desk/desk-store.ts";
+import { SINCE, SKIPPED } from "../src/desk/intake.ts";
 import { Search, searchTool } from "../src/memory/search.ts";
-import { Desk } from "../src/slack/desk.ts";
-import { DeskStore } from "../src/slack/desk-store.ts";
-import { SINCE, SKIPPED } from "../src/slack/intake.ts";
-import type { BotResults, Pulls } from "../src/slack/pulls.ts";
-import type { Hit, Slack, SlackMessage } from "../src/slack/slack.ts";
+import {
+	type Board,
+	type BoardCard,
+	type CodeHost,
+	type Hit,
+	HomeGone,
+	type Inbox,
+	type InboxMessage,
+} from "../src/plugin.ts";
 import type { Store } from "../src/store.ts";
-import { database, setup } from "./helpers.ts";
+import { database, setup, tool } from "./helpers.ts";
 
 const ME = "U1";
 const MINUTE = 60_000;
 const START = new Date("2026-12-28T10:00:00+07:00"); // a Monday
 
 class FakeBoard implements Board {
+	hasBoard = true;
 	posts: { home: string; ref: string; card: BoardCard; silent: boolean }[] = [];
 	edits: { ref: string; card: BoardCard }[] = [];
 	topics: string[] = [];
@@ -25,7 +33,7 @@ class FakeBoard implements Board {
 	offline = false;
 	async createTopic(title: string) {
 		this.topics.push(title);
-		return `tg:1:${this.topics.length}`;
+		return `telegram:1:${this.topics.length}`;
 	}
 	async post(home: string, card: BoardCard, silent: boolean) {
 		if (this.offline) throw new Error("offline");
@@ -39,28 +47,42 @@ class FakeBoard implements Board {
 	}
 }
 
-/** Slack with everything said so far. */
-class FakeSlack {
-	all: (SlackMessage & { channel: string; kind: Hit["kind"] })[] = [];
-	say(channel: string, at: Date, user: string, text: string, thread?: string, kind: Hit["kind"] = "dm"): string {
+interface Said extends InboxMessage {
+	channel: string;
+	kind: Hit["kind"];
+	thread: string | undefined;
+	pictures: number;
+}
+const NAMES: Record<string, string> = { U1: "Minh", U2: "Bình", U3: "An" };
+
+/** A service with everything said so far. */
+class FakeInbox implements Inbox {
+	service: string;
+	all: Said[] = [];
+	connected: Date | undefined;
+	live = { start() {}, stop: async () => {}, since: () => this.connected };
+	constructor(service: string) {
+		this.service = service;
+	}
+	say(channel: string, at: Date, user: string, words: string, thread?: string, kind: Hit["kind"] = "dm"): string {
 		const ts = `${Math.floor(at.getTime() / 1000)}.${String(this.all.length).padStart(6, "0")}`;
-		this.all.push({ channel, kind, ts, user, text, ...(thread ? { thread_ts: thread } : {}) });
+		this.all.push({
+			...{ channel, kind, ts, thread, mine: user === ME, bot: false, author: NAMES[user]!, pictures: 0 },
+			...{ text: words.replace("<@U1>", "@Minh"), mentionsOwner: words.includes("<@U1>") },
+			...{ enclosed: [], links: [], reactions: [], answered: false },
+		});
 		return ts;
 	}
+	hit = ({ channel, kind, ts, thread, mine, bot }: Said): Hit => ({ channel, kind, ts, thread, mine, bot });
 	searches = 0;
 	reads = 0;
 	async discover(since: Date, now: Date) {
 		this.searches++;
-		const hits = this.all
-			.filter((m) => Number(m.ts) * 1000 >= since.getTime() && Number(m.ts) * 1000 <= now.getTime())
-			.map((m) => ({ channel: m.channel, kind: m.kind, ts: m.ts, thread: m.thread_ts, user: m.user!, bot: false }));
-		return { hits, until: now };
+		const within = (m: Said) => Number(m.ts) * 1000 >= since.getTime() && Number(m.ts) * 1000 <= now.getTime();
+		return { hits: this.all.filter(within).map(this.hit), until: now };
 	}
-	async me() {
-		return { id: ME, url: "https://x.slack.com/" };
-	}
-	async person(id: string) {
-		return { U1: "Minh", U2: "Bình", U3: "An" }[id] ?? id;
+	async owner() {
+		return "Minh";
 	}
 	async place(channel: string) {
 		return channel.startsWith("D") ? "Chat riêng với Bình" : "#chung";
@@ -70,18 +92,24 @@ class FakeSlack {
 	}
 	async read(channel: string, thread: string | null, since: string) {
 		this.reads++;
-		return this.all.filter(
-			(m) =>
-				m.channel === channel && (thread ? m.ts === thread || m.thread_ts === thread : !m.thread_ts && m.ts >= since),
-		);
-	}
-	pictures = 0;
-	async image() {
-		this.pictures++;
-		return { data: "aGk=", mimeType: "image/png" };
+		const wanted = (m: Said) => (thread ? m.ts === thread || m.thread === thread : !m.thread && m.ts >= since);
+		return this.all.filter((m) => m.channel === channel && wanted(m));
 	}
 	async message(channel: string, ts: string) {
 		return this.all.find((m) => m.channel === channel && m.ts === ts);
+	}
+	opened = 0;
+	async images(channel: string, ts: string) {
+		const { pictures } = (await this.message(channel, ts))!;
+		this.opened += pictures;
+		return Array.from({ length: pictures }, () => ({ data: "aGk=", mimeType: "image/png" }));
+	}
+	async send(channel: string, thread: string, text: string) {
+		acted.push({ to: `${this.service} ${channel} ${thread}`, text });
+		return act();
+	}
+	destination(name: string, args: Record<string, unknown>) {
+		return name.endsWith("send_message") ? String(args.channel_id) : undefined;
 	}
 }
 
@@ -90,37 +118,41 @@ let desks: DeskStore;
 let drop: () => Promise<void>;
 let pool: Awaited<ReturnType<typeof database>>["pool"];
 let board: FakeBoard;
-let slack: FakeSlack;
+let slack: FakeInbox;
+let inboxes: Record<string, FakeInbox>;
+let accounts: AccountStore;
 let desk: Desk;
 let asked: string[];
 let answers: (object[] | string | Error)[];
 let merged: string | undefined;
-let bots: BotResults;
+let bots: Record<string, string>;
 let askedByHand: { at: Date; comment: string } | undefined;
-let acted: { tool: string; args: Record<string, unknown> }[];
+let acted: { to: string; text: string }[];
 let act: () => boolean;
 let images: number;
 let now: Date;
-let live: Date | undefined;
 
+const host = {
+	settled: async () => merged,
+	brief: async (ref: string) => `PR ${ref} “Đăng nhập”`,
+	comment: async (ref: string, text: string) => {
+		acted.push({ to: ref, text });
+		return act();
+	},
+	askedBots: async (_ref: string, since: Date) => (askedByHand && askedByHand.at > since ? askedByHand : undefined),
+	botResults: async () => bots,
+} as unknown as CodeHost;
 const make = () =>
 	new Desk({
 		store,
 		desk: desks,
 		search: new Search(pool),
 		board,
-		slack: slack as unknown as Slack,
-		pulls: {
-			settled: async () => merged,
-			brief: async (ref: string) => `PR ${ref} “Đăng nhập”`,
-			askedBots: async (_ref: string, since: Date) => (askedByHand && askedByHand.at > since ? askedByHand : undefined),
-			botResults: async () => bots,
-		} as unknown as Pulls,
-		live: () => live,
-		act: async (tool, args) => {
-			acted.push({ tool, args });
-			return act();
-		},
+		accounts,
+		inbox: (account) => inboxes[account],
+		followed: async () => Object.keys(inboxes),
+		notify: async () => {},
+		code: { for: async () => host },
 		classify: async (_system, request, pictures = []) => {
 			images = pictures.length;
 			asked.push(request);
@@ -135,7 +167,9 @@ beforeEach(async () => {
 	({ store, drop, pool } = db);
 	desks = new DeskStore(db.pool);
 	board = new FakeBoard();
-	slack = new FakeSlack();
+	slack = new FakeInbox("Slack");
+	inboxes = { slack };
+	accounts = new AccountStore(db.pool);
 	asked = [];
 	answers = [];
 	merged = undefined;
@@ -144,7 +178,6 @@ beforeEach(async () => {
 	acted = [];
 	act = () => true;
 	now = START;
-	live = undefined;
 	desk = make();
 	await desk.tick(now); // the first round only notes the time
 });
@@ -214,12 +247,13 @@ test("before reminding, checks reactions and the pull request", async () => {
 	answers.push([matter({})], [matter({ kind: "review", summary: "An nhờ duyệt" })]);
 	await later(2);
 	assert.equal(board.posts.length, 2);
-	slack.all[0]!.reactions = [{ name: "eyes", users: [ME] }];
+	slack.all[0]!.reactions = ["eyes"];
 	merged = "PR #27 đã merge";
 	await later(181);
 	assert.match(board.edits.at(-1)!.card.text, /PR #27 đã merge/);
 	assert.match(board.posts.at(-1)!.card.text, /^⏰ 1 việc đang chờ anh\n\nR1\. /, "seen is not answered");
-	slack.all[0]!.reactions.push({ name: "white_check_mark", users: [ME] });
+	slack.all[0]!.reactions.push("white_check_mark");
+	slack.all[0]!.answered = true;
 	await later(61);
 	assert.match(board.edits.at(-1)!.card.text, /bằng biểu tượng/);
 	assert.equal(board.posts.length, 3, "nothing left to remind of");
@@ -236,25 +270,25 @@ test("work goes to its topic: by thread and pull request first, then by the mode
 	slack.say("C1", now, "U3", "tiếp theo thì sao?", thread, "channel");
 	answers.push([matter({ fit: "quick" })]);
 	await later(2);
-	assert.equal(board.posts[1]!.home, "tg:1:1", "same thread");
+	assert.equal(board.posts[1]!.home, "telegram:1:1", "same thread");
 	slack.say("D1", now, "U2", `xem ${PR} nhé`);
 	answers.push([matter({ fit: "quick", kind: "review" })]);
 	await later(2);
-	assert.equal(board.posts[2]!.home, "tg:1:1", "same pull request");
+	assert.equal(board.posts[2]!.home, "telegram:1:1", "same pull request");
 	slack.say("D2", now, "U3", "A chạy chưa?");
 	answers.push([matter({ fit: "old", topic: "T1" }), matter({ fit: "old", topic: "T99", summary: "bịa" })]);
 	await later(2);
-	assert.equal(board.posts[3]!.home, "tg:1:1");
+	assert.equal(board.posts[3]!.home, "telegram:1:1");
 	assert.equal(board.topics[1], "Cần trả lời", "a topic that does not exist is not believed");
 
 	const { engine, requests } = setup(store, { responses: [say("ok")], brief: (id) => desk.brief(id, now) });
-	const id = await engine.threadAt("tg:1:1");
+	const id = await engine.threadAt("telegram:1:1");
 	await engine.receive(id, "k", "ừ, 3h nhé");
 	await engine.idle();
 	const heard = JSON.stringify(requests[0]);
-	assert.match(heard, /<slack_work>\\nTopic: Tính năng A/);
+	assert.match(heard, /<requests>\\nTopic: Tính năng A/);
 	assert.match(heard, new RegExp(`channel_id=C1 thread_ts=${thread}`));
-	const send = (channel_id: string) => desk.warning(id, "slack__slack_send_message", { channel_id });
+	const send = (channel_id: string) => desk.warning(id, tool("slack__slack_send_message", "write"), { channel_id });
 	assert.equal(await send("C1"), "");
 	assert.match(await send("C9"), /chưa từng xuất hiện/);
 	await engine.close(0);
@@ -293,7 +327,7 @@ test("asks when unsure, remembers the choice, and a closed topic takes nothing m
 });
 
 test("what is not for Minh costs nothing", async () => {
-	await store.setSetting(SKIPPED, ["bình"]);
+	await accounts.setState("slack", SKIPPED, ["bình"]);
 	slack.say("D1", now, "U2", "trong danh sách không đọc");
 	slack.say("C1", now, "U3", "nói với người khác", undefined, "channel");
 	slack.say("G1", now, ME, "Minh tự nói", undefined, "group");
@@ -336,7 +370,7 @@ test("after a long pause many requests make one sound", async () => {
 		[true, true, true, true, false],
 	);
 	assert.match(board.posts[4]!.card.text, /^⏰ 4 việc đang chờ anh/);
-	assert.ok((await store.setting<string>(SINCE))!.startsWith("2026-12-28T04"));
+	assert.ok((await accounts.state<string>("slack", SINCE))!.startsWith("2026-12-28T04"));
 });
 
 test("a long exchange is read in parts, none of it skipped", async () => {
@@ -364,12 +398,7 @@ test("a review: bots are asked, their findings go back to the one who asked, the
 	await later(2);
 	assert.match(lastPost().text, /PR acme\/page#27 “Đăng nhập”/);
 	await press(lastPost(), /^🤖 @claude @codex review$/);
-	assert.deepEqual(acted, [
-		{
-			tool: "github__add_issue_comment",
-			args: { owner: "acme", repo: "page", issue_number: 27, body: "@claude @codex review" },
-		},
-	]);
+	assert.deepEqual(acted, [{ to: "acme/page#27", text: "@claude @codex review" }]);
 	const waiting = board.edits.at(-1)!.card;
 	assert.match(waiting.text, /Đang chờ bot review PR #27/);
 	assert.ok(!labels(waiting).some((l) => l.startsWith("🤖")));
@@ -389,7 +418,7 @@ test("a review: bots are asked, their findings go back to the one who asked, the
 	assert.equal(await press(draft, /Gửi/), "Đã gửi");
 	assert.equal(await press(draft, /Gửi/), "Tin này đã được xử lý");
 	assert.equal(acted.length, 2);
-	assert.deepEqual(acted[1]!.args, { channel_id: "D1", thread_ts: asked, message: "Em sửa A với B nhé" });
+	assert.deepEqual(acted[1], { to: `Slack D1 ${asked}`, text: "Em sửa A với B nhé" });
 	assert.match(board.edits.at(-1)!.card.text, /Đang chờ Bình/);
 	await later(24 * 60);
 	assert.equal(board.posts.length, 2, "no reminder while it is up to them");
@@ -470,7 +499,8 @@ test("a message that may have been sent is never sent again", async () => {
 test("this one: looks around for what is meant, says why, and asks when it cannot be known", async () => {
 	slack.say("D1", new Date(START.getTime() - 24 * 60 * MINUTE), "U2", `em mở ${PR}`);
 	const picture = slack.say("D1", now, "U2", "đây ạ");
-	slack.all.at(-1)!.files = [{ name: "loi.png", mimetype: "image/png" }];
+	slack.all.at(-1)!.enclosed = ["[ảnh: loi.png]"];
+	slack.all.at(-1)!.pictures = 1;
 	slack.say("D1", now, "U2", "anh xem giúp em cái này ok chưa");
 	answers.push('{"look":{"older":true,"images":[1]}}', [
 		matter({ kind: "review", messages: [3], object: [1], basis: "Bình gửi link này hôm qua" }),
@@ -479,7 +509,7 @@ test("this one: looks around for what is meant, says why, and asks when it canno
 	assert.ok(!asked[0]!.includes("em mở") && asked[0]!.includes("[ảnh: loi.png]"));
 	assert.ok(asked[1]!.includes("em mở"));
 	assert.match(asked[1]!, /The pictures belong to messages 2\./);
-	assert.deepEqual([images, slack.pictures], [1, 1]);
+	assert.deepEqual([images, slack.opened], [1, 1]);
 	assert.match(
 		lastPost().text,
 		/xem giúp em cái này ok chưa\n↳ em mở https[\s\S]*Em đoán vậy vì: Bình gửi link này hôm qua/,
@@ -498,7 +528,7 @@ test("this one: looks around for what is meant, says why, and asks when it canno
 	assert.match(asked.at(-1)!, /<corrections>\n.*Bình.*không phải cái này/);
 	await press(lastPost(), /Hỏi lại/);
 	await press(lastPost(), /📨/);
-	assert.equal(acted[0]!.args.message, "Cái nào em nhỉ?");
+	assert.equal(acted[0]!.text, "Cái nào em nhỉ?");
 	slack.say("D2", now, "U3", PR);
 	answers.push([matter({ request: "R2", kind: "question", summary: "An hỏi PR 27", messages: [2] })]);
 	await later(2);
@@ -509,13 +539,14 @@ test("this one: looks around for what is meant, says why, and asks when it canno
 /** Says it and has Slack tell about it at once. */
 const tell = async (channel: string, user: string, text: string, kind: Hit["kind"] = "dm", thread?: string) => {
 	const ts = slack.say(channel, now, user, text, thread, kind);
-	await desk.hear({ channel, kind, ts, thread, user, bot: false, text }, now);
+	const { mentionsOwner, ...said } = slack.all.at(-1)!;
+	await desk.hear("slack", { ...slack.hit(slack.all.at(-1)!), text: said.text, mentionsOwner }, now);
 	return ts;
 };
 const seconds = (n: number) => later(n / 60);
 
 test("what Slack tells is read once it is quiet: soon when pressing, later in a thread", async () => {
-	live = now;
+	slack.connected = now;
 	await seconds(1); // the search that covers the time before the connection
 	const { searches } = slack;
 	await tell("D1", "U2", "anh ơi");
@@ -546,7 +577,7 @@ test("what Slack tells is read once it is quiet: soon when pressing, later in a 
 });
 
 test("a channel message that is not for Minh costs nothing", async () => {
-	live = now;
+	slack.connected = now;
 	await seconds(1);
 	const { reads } = slack;
 	await tell("C1", "U2", "deploy xong rồi nhé", "channel");
@@ -555,7 +586,7 @@ test("a channel message that is not for Minh costs nothing", async () => {
 });
 
 test("the search finds what Slack did not tell: every ten minutes, and after each new connection", async () => {
-	live = now;
+	slack.connected = now;
 	await seconds(1);
 	slack.say("D1", now, "U2", "tin bị lỡ");
 	await later(5);
@@ -564,11 +595,11 @@ test("the search finds what Slack did not tell: every ten minutes, and after eac
 	await later(5);
 	assert.equal(asked.length, 1);
 	slack.say("D1", now, "U2", "lỡ lúc mất mạng");
-	live = new Date(now.getTime() + MINUTE);
+	slack.connected = new Date(now.getTime() + MINUTE);
 	answers.push([matter({ summary: "lỡ lúc mất mạng" })]);
 	await later(2);
 	assert.equal(asked.length, 2);
-	live = undefined;
+	slack.connected = undefined;
 	const { searches } = slack;
 	await later(1);
 	await later(1);
@@ -578,7 +609,7 @@ test("the search finds what Slack did not tell: every ten minutes, and after eac
 test("a timer reads by itself, and stop() ends it", async (t) => {
 	t.mock.timers.enable({ apis: ["setTimeout"] });
 	now = new Date(Date.now() - 30_000);
-	await store.setSetting(SINCE, now.toISOString());
+	await accounts.setState("slack", SINCE, now.toISOString());
 	answers.push([matter({ summary: "Bình hỏi gấp" })]);
 	await tell("D1", "U2", "gấp anh ơi");
 	t.mock.timers.tick(11_000);
@@ -727,7 +758,7 @@ test("the web page shows the same requests, presses the same buttons and sends t
 	const { engine } = setup(store);
 	const token = "t".repeat(40);
 	const http = createHttp(
-		{ host: "127.0.0.1", port: 0, access: undefined, apiToken: token, bankSecret: undefined },
+		{ host: "127.0.0.1", port: 0, access: undefined, apiToken: token },
 		{ engine, store, desk, noticeThread: () => engine.threadAt("notices") },
 	);
 	const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
@@ -766,7 +797,7 @@ test("the web page shows the same requests, presses the same buttons and sends t
 	assert.deepEqual(await (await post("/drafts/1/send", { text: "Em xem lại lỗi A giúp anh" })).json(), {
 		said: "Đã gửi",
 	});
-	assert.equal(acted[0]!.args.message, "Em xem lại lỗi A giúp anh");
+	assert.equal(acted[0]!.text, "Em xem lại lỗi A giúp anh");
 	assert.deepEqual(await (await post("/drafts/1/send", { text: "lần nữa" })).json(), { said: "Tin này đã được xử lý" });
 	assert.equal(acted.length, 1);
 	assert.equal(told, 2);
@@ -774,4 +805,43 @@ test("the web page shows the same requests, presses the same buttons and sends t
 	await post("/desk/press", { data: "item:done:1" });
 	assert.equal(((await get("/desk")) as DeskInfo).requests.length, 0);
 	assert.equal(((await get(`/topics/${request!.topic}`)) as TopicDetail).recent[0]!.outcome, "anh báo xong");
+});
+
+test("two accounts share the topics, and each answer goes back to where the question came from", async () => {
+	const work = new FakeInbox("Chat công ty");
+	inboxes = { slack, "slack-work": work };
+	await desk.tick(now);
+	slack.say("D1", now, "U2", `xem ${PR}`);
+	answers.push([matter({ fit: "new", title: "Tính năng A", kind: "ops" })]);
+	await later(2);
+	work.say("D1", now, "U3", `duyệt ${PR}`);
+	answers.push([matter({ kind: "ops", summary: "An nhờ duyệt", request: "" })]);
+	await later(2);
+	assert.deepEqual(board.topics, ["Tính năng A"], "the same work, although the conversations have the same id");
+	const { rows } = await pool.query("select account, channel from items order by id");
+	assert.deepEqual(rows[0], { account: "slack", channel: "D1" });
+	const last = await desks.item((await pool.query("select max(id)::int as id from items")).rows[0].id);
+	if (last!.account === "slack-work") {
+		await press(lastPost(), /Anh đã duyệt/);
+		await press(lastPost(), /📨/);
+		assert.match(acted.at(-1)!.to, /^Chat công ty D1 /);
+	}
+	assert.equal((await accounts.state("slack-work", SINCE)) !== undefined, true);
+	delete inboxes["slack-work"];
+	work.say("D2", now, "U3", "còn đó không");
+	await later(5);
+	assert.equal(answers.length, 0, "an account that is not followed is not read");
+});
+
+test("without a channel that has topics, everything is on the web only", async () => {
+	board.hasBoard = false;
+	board.offline = true;
+	slack.say("D1", now, "U2", "làm giúp việc này");
+	answers.push([matter({})]);
+	await later(2);
+	const { requests } = await desk.overview();
+	assert.equal(requests.length, 1);
+	await later(180);
+	assert.deepEqual([board.topics, board.posts], [[], []]);
+	assert.equal(await desk.press("done", 1), (await import("../src/i18n/say.ts")).say().desk.done);
 });

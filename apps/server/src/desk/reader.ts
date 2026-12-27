@@ -1,0 +1,164 @@
+import type { Classify } from "../engine/ask.ts";
+import { say } from "../i18n/say.ts";
+import { log } from "../log.ts";
+import type { Image, Inbox, InboxMessage } from "../plugin.ts";
+import { hideSecrets } from "../text.ts";
+import { when } from "../time.ts";
+import type { Item, Place, Topic } from "./desk-store.ts";
+import { type Matter, parseLook, parseTriage, triagePrompt, triageRequest } from "./triage.ts";
+
+export interface Line {
+	message: InboxMessage;
+	isNew: boolean;
+	/** The message, the names of its files, and what it passes on or links to. */
+	text: string;
+	author: string;
+}
+interface Knowledge {
+	open: Item[];
+	settled: Item[];
+	past: Item[];
+	topics: Topic[];
+	habits: string[];
+	corrections: string[];
+	label: string;
+}
+
+const HOUR = 3600;
+/** How much is read before what is new: at first, and when the model asks for more. */
+const NEAR = { seconds: 6 * HOUR, messages: 15 };
+const FAR = { seconds: 72 * HOUR, messages: 60 };
+/** Read at once. The rest of a long exchange follows in the next round. */
+const MAX_NEW = 80;
+const MAX_CALLS = 3;
+
+export const byOthers = (l: Line) => !l.message.mine && !l.message.bot;
+export const at = (ts: string) => new Date(Number(ts) * 1000);
+
+/** Reads a conversation the way the owner would: what was said, what it points to, and more of both when that is not enough. */
+export class Reader {
+	readonly #inbox: Inbox;
+	readonly #classify: Classify;
+
+	constructor(inbox: Inbox, classify: Classify) {
+		this.#inbox = inbox;
+		this.#classify = classify;
+	}
+
+	/** What is new in a place, after some context. `until`: how far the lines go. */
+	async lines(place: Place, context = NEAR): Promise<{ lines: Line[]; until: string }> {
+		const from = String(Number(place.handled_ts) - context.seconds);
+		const all = await this.#inbox.read(place.channel, place.thread_ts, from);
+		const firstNew = all.findIndex((m) => m.ts > place.handled_ts);
+		if (firstNew < 0) return { lines: [], until: place.latest_ts };
+		const start = Math.max(firstNew - context.messages, 0);
+		const end = firstNew + MAX_NEW;
+		const window = all.slice(start, end);
+		const last = window.at(-1)!.ts;
+		const until = end >= all.length && last < place.latest_ts ? place.latest_ts : last;
+		if (place.thread_ts && start > 0) window.unshift(all[0]!); // what the thread is about
+
+		const lines = window.map((message): Line => {
+			const text = hideSecrets(message.text).slice(0, message.bot ? 400 : 1500);
+			return {
+				message,
+				isNew: message.ts > place.handled_ts,
+				text: [text, ...message.enclosed.map((e) => hideSecrets(e).slice(0, 600))].join(" ").toWellFormed(),
+				author: `${message.bot ? "(bot) " : ""}${message.author || say().messages.unknown}`,
+			};
+		});
+		await this.#follow(lines);
+		return { lines, until };
+	}
+
+	/** Adds the messages that new lines link to. */
+	async #follow(lines: Line[]): Promise<void> {
+		let left = 3;
+		for (const line of lines.filter((l) => l.isNew)) {
+			for (const link of line.message.links) {
+				if (left-- <= 0) return;
+				const message = await this.#inbox.message(link.channel, link.ts, link.thread).catch(() => undefined);
+				if (!message?.text) continue;
+				const text = hideSecrets(message.text).slice(0, 500);
+				const { linked, unknown } = say().messages;
+				line.text += ` ${linked(message.author || unknown, text)}`.toWellFormed();
+			}
+		}
+	}
+
+	/**
+	 * Asks the model what the new lines are about. It may ask to see older messages or pictures, which code then fetches
+	 * from this conversation only. `matters` is undefined when the answer could not be understood. They refer to the
+	 * returned `lines`.
+	 */
+	async matters(
+		place: Place,
+		lines: Line[],
+		known: Knowledge,
+		now: Date,
+		called: () => void,
+	): Promise<{ matters: Matter[] | undefined; lines: Line[] }> {
+		const pictures: { ts: string; image: Image }[] = [];
+		let note = "";
+		for (let call = 1; ; call++) {
+			const mayLook = call < MAX_CALLS;
+			const shown = pictures.map((p) => lines.findIndex((l) => l.message.ts === p.ts) + 1);
+			const seen = shown.length > 0 ? `The pictures belong to messages ${shown.join(", ")}.` : "";
+			const request = await this.#request(place, lines, known, now, mayLook, [seen, note].filter(Boolean).join(" "));
+			called();
+			const answer = await this.#classify(
+				triagePrompt(this.#inbox.service),
+				request,
+				pictures.map((p) => p.image),
+			);
+			const look = mayLook ? parseLook(answer) : undefined;
+			if (!look) return { matters: parseTriage(answer), lines };
+			log("desk.look", { older: look.older, images: look.images.length });
+			note = "";
+			for (const n of look.images) {
+				const message = lines[n - 1]?.message;
+				const images = message ? await this.#inbox.images(place.channel, message.ts, place.thread_ts) : [];
+				for (const image of images) if (image) pictures.push({ ts: message!.ts, image });
+				if (!images.some(Boolean)) note = "Some pictures could not be opened.";
+			}
+			if (look.older) {
+				const more = await this.lines(place, FAR);
+				// Only what was there before: what came in since is for the next round.
+				const last = lines.at(-1)!.message.ts;
+				lines = more.lines.filter((l) => l.message.ts <= last);
+			}
+		}
+	}
+
+	async #request(place: Place, lines: Line[], known: Knowledge, now: Date, mayLook: boolean, note: string) {
+		return triageRequest({
+			service: this.#inbox.service,
+			me: await this.#inbox.owner(),
+			now: when(now),
+			place: known.label,
+			isThread: place.thread_ts !== null,
+			threadTopic: place.topic_id,
+			topics: known.topics,
+			requests: known.open.slice(-40).map((i) => ({
+				id: i.id,
+				text:
+					`[${i.kind}]${i.waits_on === "them" ? "[waiting for them]" : ""} ` +
+					`${i.asked_by}, ${i.place_label}: ${i.summary} ${i.refs.join(" ")}`,
+			})),
+			settled: known.settled.map((i) => `${i.summary} (${i.outcome})`),
+			past: known.past.map((i) => ({
+				id: i.id,
+				text: `${when(i.created_at)}, ${i.asked_by}: ${i.summary} (${i.outcome})`,
+			})),
+			habits: known.habits,
+			corrections: known.corrections,
+			messages: lines.map((l) => {
+				const { reactions } = l.message;
+				const seen = reactions.length > 0 ? ` (the owner reacted: ${reactions.join(", ")})` : "";
+				return { isNew: l.isNew, text: `[${when(at(l.message.ts))}] ${l.author}: ${l.text}${seen}` };
+			}),
+			mayLook,
+			note,
+		});
+	}
+}

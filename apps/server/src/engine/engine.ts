@@ -1,12 +1,12 @@
 import type { Message } from "@earendil-works/pi-ai";
-import type { Channel, EngineEvent } from "../channel.ts";
 import { say } from "../i18n/say.ts";
 import { errorKind, log } from "../log.ts";
+import type { Channel } from "../plugin.ts";
 import type { Store } from "../store.ts";
 import type { CatalogTool, Origin } from "../tools.ts";
 import { type ApprovalOptions, Approvals } from "./approvals.ts";
 import { compact } from "./compact.ts";
-import { Outbox } from "./outbox.ts";
+import { type EngineEvent, Outbox } from "./outbox.ts";
 import { ownersFirst, Run, type RunInput, type RunOptions } from "./run.ts";
 import { failed, toolCalls, toolResult } from "./transcript.ts";
 
@@ -147,7 +147,7 @@ export class Engine {
 	}
 
 	#allTools(): CatalogTool[] {
-		return [...(this.#o.coreTools ?? []), ...(this.#o.catalog?.() ?? [])];
+		return [...(this.#o.coreTools?.() ?? []), ...(this.#o.catalog?.() ?? [])];
 	}
 
 	async #drive(threadId: string, lane: Lane): Promise<void> {

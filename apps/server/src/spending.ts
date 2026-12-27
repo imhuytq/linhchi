@@ -3,10 +3,12 @@ import type pg from "pg";
 import { errorKind, log } from "./log.ts";
 import { me } from "./profile.ts";
 import { addDays, dayOf } from "./time.ts";
-import type { Origin } from "./tools.ts";
 
-/** What a model call was for. compact: shortening a conversation. check: a schedule that keeps an eye on something. */
-export type Purpose = Origin | "compact" | "slack" | "check";
+/**
+ * What a model call was for. event: a message that a service sent. compact: shortening a conversation. requests: sorting
+ * what others wrote to the owner. check: a schedule that keeps an eye on something.
+ */
+export type Purpose = "owner" | "schedule" | "event" | "compact" | "requests" | "check";
 
 export interface DaySpent {
 	/** 2026-12-31, on the owner's calendar. */

@@ -1,0 +1,46 @@
+import { texts } from "../../plugin.ts";
+
+export const words = texts({
+	en: {
+		dm: (person: string) => `Chat with ${person}`,
+		group: (people: string) => `Private group: ${people}`,
+		image: "image",
+		file: "file",
+		noName: "unnamed",
+		quoted: (author: string, text: string) => `[quotes${author && ` a message by ${author}`}: ${text}]`,
+		send: {
+			title: "Send on Slack with your account",
+			account: (title: string) => `Account: ${title}`,
+			to: (place: string) => `To: ${place}`,
+			thread: (thread: string) => `Thread: ${thread || "none (a new message)"}`,
+			text: "Exact text:",
+			dm: (person: string) => `DM with ${person}`,
+			groupDm: "group DM",
+			privateChannel: "private channel",
+			publicChannel: "public channel",
+			external: "HAS PEOPLE FROM OUTSIDE THE ORGANIZATION",
+			unknown: (id: string) => `${id} (name not found)`,
+		},
+	},
+	vi: ({ owner }) => ({
+		dm: (person) => `Chat riêng với ${person}`,
+		group: (people) => `Nhóm riêng: ${people}`,
+		image: "ảnh",
+		file: "tệp",
+		noName: "không tên",
+		quoted: (author, text) => `[dẫn lại${author && ` tin của ${author}`}: ${text}]`,
+		send: {
+			title: `Gửi Slack bằng tài khoản của ${owner}`,
+			account: (title) => `Tài khoản: ${title}`,
+			to: (place) => `Tới: ${place}`,
+			thread: (thread) => `Thread: ${thread || "không (tin mới)"}`,
+			text: "Nội dung chính xác:",
+			dm: (person) => `DM với ${person}`,
+			groupDm: "nhóm DM",
+			privateChannel: "kênh riêng tư",
+			publicChannel: "kênh công khai",
+			external: "CÓ NGƯỜI NGOÀI TỔ CHỨC",
+			unknown: (id) => `${id} (không tra được tên)`,
+		},
+	}),
+});

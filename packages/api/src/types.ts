@@ -4,7 +4,7 @@ export interface ThreadInfo {
 	id: string;
 	title: string | null;
 	/** Telegram shows it too, so answers appear there as well. */
-	telegram: boolean;
+	channel: string | null;
 	/** The piece of work it is about. */
 	topic: number | null;
 	lastAt: string | null;
@@ -155,23 +155,61 @@ export interface ScriptInfo {
 }
 export interface SettingsInfo {
 	model: string;
-	/** Followed all the time. `ready`: false when what it needs is missing. */
-	sources: { name: string; title: string; on: boolean; ready: boolean }[];
-	/** Since when Slack tells at once what is new; null when it is only searched every minute. */
-	slackLive: string | null;
-	/** People and #channels that are not read. */
-	skipped: string[];
-	services: {
+}
+/** A service that can be connected, with the form for an account of it. */
+export interface PluginInfo {
+	id: string;
+	title: string;
+	about: string;
+	help: string | null;
+	/** Why it cannot work on this machine. */
+	unusable: string | null;
+	fields: PluginField[];
+	/** The owner must register an app with the service once. */
+	app: { help: string; ready: boolean } | null;
+}
+export interface PluginField {
+	key: string;
+	type: "text" | "url" | "number" | "choice" | "choices" | "secret";
+	label: string;
+	help: string | null;
+	options: { value: string; label: string }[];
+	optional: boolean;
+	default: string | number | string[] | null;
+}
+export interface AccountInfo {
+	id: string;
+	plugin: string;
+	title: string;
+	enabled: boolean;
+	state: "off" | "setup" | "sign_in" | "connecting" | "ready" | "down" | "newer" | "unknown";
+	/** The state in words. */
+	said: string;
+	settings: Record<string, string | number | string[]>;
+	/** Secret fields that are stored. What they hold is never told. */
+	secrets: string[];
+	/** Whether it is signed in to in the browser, and why that did not work the last time. */
+	signIn: boolean;
+	signInProblem: string | null;
+	/** Watched all the time; null when there is nothing to watch. */
+	following: boolean | null;
+	/** Since when the service tells at once what is new; null when it is only searched now and then. */
+	liveSince: string | null;
+	/** People and #channels that are not read; null when it has no conversations. */
+	skipped: string[] | null;
+	webhooks: string[];
+	tools: {
 		name: string;
 		title: string;
-		state: "ready" | "connecting" | "sign_in" | "down" | "missing";
-		tools: number;
-		/** What to sign in to with `npm run connect`. */
-		account: string | null;
+		access: "read" | "direct" | "write" | "off";
+		/** What the owner decided; null: as the plugin says. */
+		choice: "off" | "ask" | "read" | null;
+		/** The plugin does not know the tool, so the owner may say that it only reads. */
+		free: boolean;
 	}[];
 }
 export interface CostInfo {
-	/** Today last. Days are the owner's. `by`: owner, schedule, bank, compact, slack, check, or earlier. */
+	/** Today last. Days are the owner's. `by`: owner, schedule, event, compact, requests, check, or earlier. */
 	days: { day: string; usd: number; calls: number; by: Record<string, number> }[];
 }
 export interface SessionInfo {
@@ -195,14 +233,6 @@ export interface ProfileInfo {
 	closes: string;
 	about: string;
 	reviewBots: string;
-	google: { name: string; email: string; groups: ("gmail" | "calendar" | "files")[] }[];
-	slackKey: string;
-	ledger: { url: string; web: string } | null;
-	cloud: { project: string; serviceAccount: string } | null;
-}
-/** `restart`: accounts are opened when the app starts, so what changed there counts from then on. */
-export interface ProfileSaved {
-	restart: boolean;
 }
 /** Says what changed; the reader fetches it. Only text being written is carried along. */
 export type ServerEvent =
@@ -210,4 +240,5 @@ export type ServerEvent =
 	| { type: "live"; thread: string; text: string | null }
 	| { type: "run"; thread: string; running: boolean }
 	| { type: "approval"; thread: string; id: string }
-	| { type: "desk" };
+	| { type: "desk" }
+	| { type: "accounts" };

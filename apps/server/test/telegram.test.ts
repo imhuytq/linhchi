@@ -3,9 +3,10 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
 import { fauxToolCall as call, fauxAssistantMessage as say } from "@earendil-works/pi-ai/providers/faux";
-import { HomeGone } from "../src/channel.ts";
-import { split, Telegram } from "../src/channels/telegram.ts";
-import type { Desk } from "../src/slack/desk.ts";
+import { assistantFor, Channels } from "../src/accounts/channels.ts";
+import type { Desk } from "../src/desk/desk.ts";
+import { HomeGone } from "../src/plugin.ts";
+import { split, Telegram } from "../src/plugins/telegram/telegram.ts";
 import { database, setup, tool, until } from "./helpers.ts";
 
 const OWNER = 1001;
@@ -77,7 +78,7 @@ test("the bot answers only its owner, per topic, with approval buttons and stop"
 	let ran = 0;
 	let aborted = false;
 	const { engine, requests } = setup(store, {
-		channel: channel as never,
+		channel: new Channels(() => [["telegram", channel]]) as never,
 		responses: [
 			say("**Chào** anh"),
 			say(call("notion__create", { text: "*nguyên văn* https://a.test" }), { stopReason: "toolUse" }),
@@ -100,8 +101,16 @@ test("the bot answers only its owner, per topic, with approval buttons and stop"
 		],
 	});
 	const notices: string[] = [];
-	channel.connect(engine, async (id) => void notices.push(id));
-	const polling = channel.start();
+	channel.connect(
+		assistantFor(
+			"telegram",
+			() => engine,
+			() => undefined as never,
+			async (id) => void notices.push(id),
+		),
+		() => "T",
+	);
+	const polling = channel.run();
 	t.after(async () => {
 		await channel.bot.stop();
 		await polling;
@@ -178,8 +187,8 @@ test("the bot answers only its owner, per topic, with approval buttons and stop"
 			...command,
 		},
 	});
-	await until(() => of("sendMessage").some((m) => /thông báo ngân hàng/.test(m.text)), "notice topic");
-	assert.deepEqual(notices, [await engine.threadAt(`tg:${OWNER}:77`)]);
+	await until(() => of("sendMessage").some((m) => /[Tt]hông báo/.test(m.text)), "notice topic");
+	assert.deepEqual(notices, [await engine.threadAt(`telegram:${OWNER}:77`)]);
 });
 
 test("a long card is shown whole, with the buttons on its last part", async () => {
@@ -187,7 +196,7 @@ test("a long card is shown whole, with the buttons on its last part", async () =
 	sent.length = 0;
 	const preview = Array.from({ length: 700 }, (_, i) => `dòng ${i}`).join("\n");
 	const approval = { id: "x", preview } as never;
-	const ref = await channel.askApproval(`tg:${OWNER}:0`, approval);
+	const ref = await channel.askApproval(`${OWNER}:0`, approval);
 	const parts = of("sendMessage");
 	assert.ok(parts.length > 1);
 	assert.equal(parts.map((p) => p.text).join("\n"), `⚠️ Cần anh duyệt\n\n${preview}`);
@@ -195,7 +204,7 @@ test("a long card is shown whole, with the buttons on its last part", async () =
 		parts.map((p) => !!p.reply_markup),
 		parts.map((_, i) => i === parts.length - 1),
 	);
-	await channel.closeApproval(`tg:${OWNER}:0`, { ...(approval as object), card_ref: ref } as never, "✅ Đã thực hiện");
+	await channel.closeApproval(`${OWNER}:0`, { ...(approval as object), card_ref: ref } as never, "✅ Đã thực hiện");
 	assert.equal(of("editMessageText")[0].text, `${parts.at(-1).text}\n\n✅ Đã thực hiện`);
 });
 
@@ -213,10 +222,10 @@ test("falls back to plain text, waits out rate limits, and never loses a deleted
 			return { ok: false, error_code: 400, description: "Bad Request: message thread not found" };
 		return undefined;
 	};
-	await channel.deliver(`tg:${OWNER}:5`, "xin *chào");
+	await channel.deliver(`${OWNER}:5`, "xin *chào");
 	assert.deepEqual(of("sendMessage").at(-1), { chat_id: OWNER, text: "xin *chào" });
 	respond = () => ({ ok: false, error_code: 502, description: "Bad Gateway" });
-	await assert.rejects(channel.deliver(`tg:${OWNER}:5`, "x"));
+	await assert.rejects(channel.deliver(`${OWNER}:5`, "x"));
 	respond = () => undefined;
 });
 
@@ -243,7 +252,10 @@ test("request cards: topics, buttons, replies to a card, and a deleted topic", a
 		closeTopic: async (home: string) => `đóng ${home}`,
 		rename: async (...args: unknown[]) => void pressed.push(args),
 	} as unknown as Desk;
-	const { engine, requests } = setup(store, { channel: channel as never, responses: [say("dạ")] });
+	const { engine, requests } = setup(store, {
+		channel: new Channels(() => [["telegram", channel]]) as never,
+		responses: [say("dạ")],
+	});
 	respond = (method, body) => {
 		if (method === "createForumTopic") return { ok: true, result: { message_thread_id: 9, name: body.name } };
 		if (body.message_thread_id === 8)
@@ -252,29 +264,37 @@ test("request cards: topics, buttons, replies to a card, and a deleted topic", a
 	};
 	sent.length = 0;
 	try {
-		assert.equal(await channel.createTopic("Tính năng A"), `tg:${OWNER}:9`);
+		assert.equal(await channel.createTopic("Tính năng A"), `${OWNER}:9`);
 		const card = {
 			text: "<b>chữ của người khác</b>",
 			links: [{ label: "Mở Slack", url: "https://x.slack.com/a" }],
 			buttons: [[{ label: "Xong", data: "item:done:12" }]],
 		};
-		await channel.post(`tg:${OWNER}:9`, card, true);
+		await channel.post(`${OWNER}:9`, card, true);
 		const [message] = of("sendMessage");
 		assert.deepEqual(
 			[message.text, message.parse_mode, message.message_thread_id, message.disable_notification],
 			[card.text, undefined, 9, true],
 		);
 		assert.equal(message.reply_markup.inline_keyboard.length, 2);
-		await assert.rejects(channel.post(`tg:${OWNER}:8`, card, true), HomeGone);
+		await assert.rejects(channel.post(`${OWNER}:8`, card, true), HomeGone);
 
-		channel.connect(engine, async () => {}, desk);
-		void channel.start();
+		channel.connect(
+			assistantFor(
+				"telegram",
+				() => engine,
+				() => desk,
+				async () => {},
+			),
+			() => "T",
+		);
+		void channel.run();
 		click("item:done:12", 666);
 		click("item:to:12:new");
 		await until(() => pressed.length === 1, "the press");
 		assert.deepEqual(pressed[0], ["item:to:12:new"], "only Minh's presses count");
 		text("/dong", { topic: 9 });
-		await until(() => of("sendMessage").some((m) => m.text === `đóng tg:${OWNER}:9`), "the topic to close");
+		await until(() => of("sendMessage").some((m) => m.text === `đóng telegram:${OWNER}:9`), "the topic to close");
 		push({
 			message: {
 				message_id: nextMessage++,

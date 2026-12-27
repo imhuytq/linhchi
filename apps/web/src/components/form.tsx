@@ -49,6 +49,40 @@ export function Field({
 	);
 }
 
+/** Several of a few choices, as buttons that stay pressed. */
+export function Choices<T extends string | number>({
+	label,
+	all,
+	chosen,
+	onChange,
+}: {
+	label: string;
+	all: { value: T; label: string }[];
+	chosen: T[];
+	onChange: (chosen: T[]) => void;
+}) {
+	return (
+		<fieldset className="flex flex-wrap gap-2">
+			<legend className="pb-1.5 font-medium">{label}</legend>
+			{all.map(({ value, label: name }) => {
+				const on = chosen.includes(value);
+				return (
+					<Button
+						key={value}
+						type="button"
+						size="sm"
+						variant={on ? "default" : "outline"}
+						aria-pressed={on}
+						onClick={() => onChange(on ? chosen.filter((v) => v !== value) : [...chosen, value])}
+					>
+						{name}
+					</Button>
+				);
+			})}
+		</fieldset>
+	);
+}
+
 /** Asks once more before something is gone for good. */
 export function RemoveButton({ disabled, onRemove }: { disabled: boolean; onRemove: () => void }) {
 	const [asked, setAsked] = useState(false);

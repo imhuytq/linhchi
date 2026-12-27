@@ -1,25 +1,19 @@
 /**
- * Asks the owner who they are and which accounts they have: npm run setup
- * Or takes the answers from a file: npm run setup -- profile.json
+ * Asks the owner who they are: npm run setup
+ * Or takes the answers from a file: npm run setup -- profile.json. Its field accounts lists accounts to add, as
+ * {"plugin", "name"?, "title"?, "following"?, "fields"}; keys may be left out when their files are in secrets/ already.
  */
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
+import { follow } from "../accounts/following.ts";
 import { optionalSecret, secretPath } from "../config.ts";
 import { say } from "../i18n/say.ts";
-import { openPool } from "../open.ts";
-import {
-	changeProfile,
-	DEFAULT,
-	type GoogleAccount,
-	loadProfile,
-	me,
-	type Profile,
-	saveProfile,
-	setProfile,
-} from "../profile.ts";
+import { errorKind } from "../log.ts";
+import { openAccounts, openPool } from "../open.ts";
+import { changeProfile, DEFAULT, loadProfile, me, type Profile, saveProfile, setProfile } from "../profile.ts";
 import { Schedules } from "../schedules/schedules.ts";
 
 function keep(name: string, value: string): void {
@@ -29,7 +23,7 @@ function keep(name: string, value: string): void {
 	writeFileSync(path, `${value}\n`, { mode: 0o600, flag: "wx" });
 }
 
-function fromFile(file: string, base: Profile): Profile {
+function readAnswers(file: string): Record<string, unknown> {
 	let input: unknown;
 	try {
 		input = JSON.parse(readFileSync(file, "utf8"));
@@ -38,7 +32,11 @@ function fromFile(file: string, base: Profile): Profile {
 		console.error(say().setup.badFile(file));
 		process.exit(1);
 	}
-	const changed = changeProfile(input as Record<string, unknown>, base);
+	return input as Record<string, unknown>;
+}
+
+function profileFrom(answers: Record<string, unknown>, base: Profile): Profile {
+	const changed = changeProfile(answers, base);
 	if ("wrong" in changed) {
 		console.error(say().profile[changed.wrong]);
 		process.exit(1);
@@ -86,9 +84,6 @@ async function interview(base: Profile): Promise<Profile> {
 			console.log(say().profile[changed.wrong]);
 		}
 	};
-	const yes = async (question: string) =>
-		(await read(`${question} (${say().setup.yesNo}): `)).toLowerCase().startsWith(say().setup.yes);
-
 	await ask("Language / Ngôn ngữ (en, vi)", draft.language, (a) => ({ language: a as Profile["language"] }));
 	const words = say().setup;
 	console.log(words.intro);
@@ -110,32 +105,14 @@ async function interview(base: Profile): Promise<Profile> {
 		}
 		console.log(say().profile[changed.wrong]);
 	}
-	for (const a of draft.google) console.log(`${a.name}: ${a.email}`);
-	while (await yes(words.googleMore)) {
-		const account = {
-			name: await read(`${words.googleName}: `),
-			email: await read(`${words.googleEmail}: `),
-			groups: (await read(`${words.googleGroups}: `)).split(/[\s,]+/) as GoogleAccount["groups"],
-		};
-		const changed = changeProfile({ google: [...draft.google, account] }, draft);
-		if ("profile" in changed) draft = changed.profile;
-		else console.log(say().profile[changed.wrong]);
-	}
-
 	console.log(words.secrets);
-	for (const [name, question, right, secret] of [
-		["anthropic-api-key", words.anthropic, /^sk-ant-\S+$/, true],
-		["telegram-bot-token", words.telegram, /^\d+:[\w-]{30,}$/, true],
-		["telegram-owner-id", words.telegramId, /^[1-9]\d*$/, false],
-	] as const) {
-		if (optionalSecret(name)) {
-			console.log(words.kept(name));
-			continue;
-		}
-		let value = await read(`${question}: `, secret);
-		while (value && !right.test(value)) {
+	const name = "anthropic-api-key";
+	if (optionalSecret(name)) console.log(words.kept(name));
+	else {
+		let value = await read(`${words.anthropic}: `, true);
+		while (value && !/^sk-ant-\S+$/.test(value)) {
 			console.log(words.badKey);
-			value = await read(`${question}: `, secret);
+			value = await read(`${words.anthropic}: `, true);
 		}
 		if (value) keep(name, value);
 	}
@@ -146,7 +123,8 @@ async function interview(base: Profile): Promise<Profile> {
 const { pool, store } = await openPool();
 const base = (await loadProfile(store)) ? me() : DEFAULT;
 const file = process.argv[2];
-await saveProfile(store, file ? fromFile(file, base) : await interview(base));
+const answers = file ? readAnswers(file) : {};
+await saveProfile(store, file ? profileFrom(answers, base) : await interview(base));
 
 const words = say().setup;
 console.log(words.saved(me().owner));
@@ -155,13 +133,23 @@ if (await schedules.seed()) console.log(words.seeded);
 else await schedules.replan();
 if (!optionalSecret("api-token")) keep("api-token", randomBytes(32).toString("hex"));
 
-const unsigned = me().google.map((a) => `google-${a.name}`);
-const signedIn = (account: string) => optionalSecret(`oauth/${account}.json`) !== undefined;
-const steps = [words.web, words.start, words.restart];
-const missing = unsigned.filter((account) => !signedIn(account));
-if (missing.length > 0) steps.unshift(words.signIn(missing));
-for (const name of ["telegram-owner-id", "telegram-bot-token", "anthropic-api-key"])
-	if (!optionalSecret(name)) steps.unshift(words.later(name));
+if (Array.isArray(answers.accounts)) {
+	const { accounts, accountStore } = await openAccounts(pool);
+	for (const a of answers.accounts) {
+		const id = a.name ? `${a.plugin}-${a.name}` : String(a.plugin);
+		try {
+			await accounts.declare(id, String(a.plugin), String(a.title ?? ""), a.fields ?? {});
+			if (typeof a.following === "boolean") await follow(accountStore, id, a.following);
+			console.log(words.account(id));
+		} catch (error) {
+			console.error(`${id}: ${error instanceof Error ? error.message : errorKind(error)}`);
+			process.exitCode = 1;
+		}
+	}
+}
+
+const steps = [words.web, words.start, words.connections, words.restart];
+if (!optionalSecret("anthropic-api-key")) steps.unshift(words.later("anthropic-api-key"));
 console.log(`\n${words.next}`);
 for (const step of steps) console.log(`- ${step}`);
 await pool.end();

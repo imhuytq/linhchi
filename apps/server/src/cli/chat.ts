@@ -1,20 +1,20 @@
-/** Talk to the same engine from a terminal, without Telegram. */
+/** Talk to the same engine from a terminal, without any other channel. */
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline/promises";
 import { createApp } from "../app.ts";
-import type { Channel } from "../channel.ts";
 import { say } from "../i18n/say.ts";
 import { openDatabase } from "../open.ts";
+import type { ApprovalCard, ChannelPart } from "../plugin.ts";
 import { me } from "../profile.ts";
-import type { Approval } from "../store.ts";
 
-const HOME = "terminal";
 const db = await openDatabase(() => {
 	console.error("database lock lost");
 	process.exit(1);
 });
-const cards: Approval[] = [];
-const channel: Channel = {
+const cards: ApprovalCard[] = [];
+const channel: ChannelPart = {
+	home: "main",
+	run: async () => {},
 	deliver: async (_id, text) => console.log(`\n${me().assistant}: ${text}\n`),
 	live: () => ({ update() {}, end: async () => {} }),
 	askApproval: async (_home, approval) => {
@@ -28,9 +28,9 @@ const channel: Channel = {
 		console.log(outcome);
 	},
 };
-const app = await createApp(db, channel, HOME);
+const app = await createApp(db, channel);
 await app.start();
-const thread = await app.engine.threadAt(HOME);
+const thread = await app.engine.threadAt("terminal:main");
 const { chat, yes, no } = say().cli;
 console.log(chat(me().assistant));
 const input = createInterface({ input: process.stdin });

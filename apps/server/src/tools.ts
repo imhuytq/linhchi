@@ -8,25 +8,26 @@ import { say } from "./i18n/say.ts";
  * write: runs only after the owner approves an exact preview.
  */
 export type Access = "read" | "direct" | "write";
-/** Who a message is from: the owner, one of the schedules, or a bank notification, which anyone could have worded. */
-export type Origin = "owner" | "schedule" | "bank";
+/** Who a message is from: the owner, one of the schedules, or a webhook of an account, which anyone could have worded. */
+export type Origin = "owner" | "schedule" | `event:${string}`;
 
 // biome-ignore lint/suspicious/noExplicitAny: each tool has its own argument type; the loop checks them against its schema.
 export interface CatalogTool extends AgentTool<any> {
 	access: Access;
 	service: string;
+	/** The account it belongs to; left out for the assistant's own tools. */
+	account?: string;
 	/** Only when the owner asks for it in person. */
 	ownerOnly?: boolean;
 	/** Text of the approval card, instead of the plain list of arguments. Throws Refusal for a call that must not run. */
 	preview?: (args: Record<string, unknown>) => Promise<string>;
 }
-/** What work started by a message may do, whatever the model decides. */
+/** What work started by a message may do, whatever the model decides. An event has only the tools of its own account. */
 export function mayUse(origin: Origin, tool: CatalogTool): boolean {
 	if (origin === "owner") return true;
 	if (tool.ownerOnly) return false;
-	return origin === "schedule"
-		? tool.access === "read"
-		: tool.name === "find_tools" || tool.service === "ezbookkeeping";
+	if (origin === "schedule") return tool.access === "read";
+	return tool.name === "find_tools" || (tool.account !== undefined && origin === `event:${tool.account}`);
 }
 
 /** Where tools come from. Read each time, so a service that reconnects shows up in the next request. */

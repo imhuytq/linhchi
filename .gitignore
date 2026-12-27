@@ -6,3 +6,4 @@ secrets
 *.pem
 node_modules/
 dist/
+/plugins/

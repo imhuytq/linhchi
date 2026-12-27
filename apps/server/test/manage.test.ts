@@ -1,18 +1,25 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { createModels } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import type pg from "pg";
+import { AccountStore } from "../src/accounts/account-store.ts";
+import { Accounts } from "../src/accounts/accounts.ts";
+import { Vault } from "../src/accounts/vault.ts";
 import { Scripts } from "../src/box/scripts.ts";
 import { createHttp } from "../src/channels/http.ts";
 import type { Managed } from "../src/channels/manage.ts";
-import { migrate } from "../src/db.ts";
+import { MIGRATIONS } from "../src/db.ts";
+import { DeskStore } from "../src/desk/desk-store.ts";
+import { SINCE } from "../src/desk/intake.ts";
 import { asker } from "../src/engine/ask.ts";
 import { Memory } from "../src/memory/memory.ts";
+import { definePlugin } from "../src/plugin.ts";
 import { DEFAULT, loadProfile, me, setProfile } from "../src/profile.ts";
 import { Schedules } from "../src/schedules/schedules.ts";
-import { DeskStore } from "../src/slack/desk-store.ts";
-import { SINCE } from "../src/slack/intake.ts";
 import { Spending } from "../src/spending.ts";
 import type { Store } from "../src/store.ts";
 import { database, setup } from "./helpers.ts";
@@ -21,12 +28,42 @@ import { TESTER } from "./profile.ts";
 let store: Store;
 let pool: pg.Pool;
 let drop: () => Promise<void>;
-beforeEach(async () => ({ store, pool, drop } = await database()));
-afterEach(() => drop());
+let secrets: string;
+beforeEach(async () => {
+	({ store, pool, drop } = await database());
+	secrets = mkdtempSync(join(tmpdir(), "manage-"));
+});
+afterEach(async () => {
+	rmSync(secrets, { recursive: true });
+	await drop();
+});
+
+const chat = definePlugin({
+	api: 1,
+	id: "chat",
+	title: "Chat",
+	about: { en: "Talks", vi: "Trò chuyện" },
+	version: 1,
+	fields: [
+		{ key: "server", type: "url", label: { en: "Server", vi: "Máy chủ" } },
+		{ key: "key", type: "secret", label: { en: "Key", vi: "Khoá" }, pattern: /k-\S+/ },
+	],
+	open: () => ({
+		inbox: { service: "Chat" } as never,
+		webhooks: { ping: { secret: "s".repeat(32), read: () => undefined } },
+	}),
+});
 
 const TOKEN = "t".repeat(40);
 function open(over: Partial<Managed> = {}) {
 	const { engine } = setup(store);
+	const accountStore = new AccountStore(pool);
+	const accounts = new Accounts({
+		store: accountStore,
+		vault: new Vault(secrets),
+		plugins: [chat],
+		assistant: () => undefined as never,
+	});
 	const managed: Managed = {
 		store,
 		schedules: new Schedules(pool),
@@ -35,12 +72,11 @@ function open(over: Partial<Managed> = {}) {
 		scripts: new Scripts(pool),
 		spending: new Spending(pool),
 		model: "M",
-		slack: () => undefined,
-		services: () => [],
-		google: false,
+		accounts,
+		accountStore,
 		...over,
 	};
-	const config = { host: "", port: 0, access: undefined, apiToken: TOKEN, bankSecret: undefined };
+	const config = { host: "", port: 0, access: undefined, apiToken: TOKEN };
 	const http = createHttp(config, { engine, store, noticeThread: async () => "t", managed });
 	const headers = { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" };
 	const get = async (path: string) => (await http.request(`/api${path}`, { headers })).json() as Promise<any>;
@@ -53,10 +89,17 @@ function open(over: Partial<Managed> = {}) {
 
 test("nothing here opens without the key", async () => {
 	const { http } = open();
-	for (const path of ["/schedules", "/memory", "/scripts", "/settings", "/costs", "/profile"])
+	for (const path of ["/schedules", "/memory", "/scripts", "/settings", "/costs", "/profile", "/plugins", "/accounts"])
 		assert.equal((await http.request(`/api${path}`)).status, 403, path);
 	const body = { method: "POST", headers: { "content-type": "application/json" }, body: "{}" };
-	for (const path of ["/schedules", "/schedules/1/run", "/notes/1/remove", "/settings/sources/slack", "/profile"])
+	for (const path of [
+		"/schedules",
+		"/schedules/1/run",
+		"/notes/1/remove",
+		"/accounts",
+		"/accounts/chat/sign-in",
+		"/profile",
+	])
 		assert.equal((await http.request(`/api${path}`, body)).status, 403, path);
 });
 
@@ -153,24 +196,58 @@ test("scripts can be read, changed and removed", async () => {
 	assert.deepEqual((await get("/scripts")).scripts, []);
 });
 
-test("settings: sources and who is left alone", async () => {
-	const { get, post } = open({ slack: () => ({ liveSince: undefined }) });
-	await store.setSetting(SINCE, "2020-01-01T00:00:00Z");
-	assert.equal((await post("/settings/sources/slack", { on: true })).status, 200);
-	assert.equal(await store.setting(SINCE), null, "what was written while it was off stays unread");
-	assert.equal((await post("/settings/sources/other", { on: true })).status, 400);
-	await post("/settings/skipped", { name: " #Ồn-ào ", on: true });
-	await post("/settings/skipped", { name: "Bình", on: true });
-	await post("/settings/skipped", { name: "bình", on: false });
-	const { sources, skipped } = await get("/settings");
-	assert.deepEqual(skipped, ["#ồn-ào"]);
+test("accounts: added from the plugin's form, keys never shown, followed, changed and removed", async () => {
+	const { get, post } = open();
+	const [plugin] = (await get("/plugins")).plugins;
 	assert.deepEqual(
-		sources.map((s: any) => [s.name, s.on, s.ready]),
+		[plugin.about, plugin.fields.map((f: any) => f.label), plugin.app],
+		["Trò chuyện", ["Máy chủ", "Khoá"], null],
+	);
+	const fields = { server: "https://chat.example/", key: "k-secret" };
+	assert.match((await post("/accounts", { plugin: "chat", fields: { ...fields, key: "x" } })).said, /Khoá/);
+	assert.equal((await post("/accounts", { plugin: "nothing", fields })).status, 422);
+	assert.deepEqual(await post("/accounts", { plugin: "chat", fields }), { id: "chat", status: 201 });
+	assert.equal((await post("/accounts", { plugin: "chat", fields })).status, 422, "the second one needs a name");
+	assert.equal((await post("/accounts", { plugin: "chat", name: "Work!", fields })).status, 422);
+	assert.equal((await post("/accounts", { plugin: "chat", name: "work", title: "Công ty", fields })).id, "chat-work");
+
+	const { accounts } = await get("/accounts");
+	assert.doesNotMatch(JSON.stringify(accounts), /k-secret|ssssss/);
+	assert.deepEqual(
+		accounts.map((a: any) => [a.id, a.title, a.state, a.settings, a.secrets, a.following, a.webhooks]),
 		[
-			["slack", true, true],
-			["google", false, false],
+			["chat", "Chat", "ready", { server: fields.server }, ["key"], false, ["/webhooks/chat/ping"]],
+			["chat-work", "Công ty", "ready", { server: fields.server }, ["key"], false, ["/webhooks/chat-work/ping"]],
 		],
 	);
+	assert.equal(readFileSync(join(secrets, "accounts/chat-work/key"), "utf8").trim(), "k-secret");
+
+	const store = new AccountStore(pool);
+	await store.setState("chat", SINCE, "2020-01-01T00:00:00Z");
+	assert.equal((await post("/accounts/chat/following", { on: true })).status, 200);
+	assert.equal(await store.state("chat", SINCE), null, "what was written while it was off stays unread");
+	assert.equal((await post("/accounts/other/following", { on: true })).status, 404);
+	await post("/accounts/chat/skipped", { name: " #Ồn-ào ", on: true });
+	await post("/accounts/chat/skipped", { name: "Bình", on: true });
+	await post("/accounts/chat/skipped", { name: "bình", on: false });
+	const [first, second] = (await get("/accounts")).accounts;
+	assert.deepEqual([first.following, first.skipped, second.following, second.skipped], [true, ["#ồn-ào"], false, []]);
+
+	assert.equal((await post("/accounts/chat", { fields: { server: "file:///x" } })).status, 422);
+	assert.equal((await post("/accounts/chat", { tools: { a: "write" } })).status, 400);
+	assert.equal(
+		(await post("/accounts/chat", { fields: { server: "https://new.example" }, enabled: false })).status,
+		200,
+	);
+	const changed = (await get("/accounts")).accounts[0];
+	assert.deepEqual([changed.state, changed.settings.server, changed.secrets], ["off", "https://new.example/", ["key"]]);
+	assert.equal((await post("/accounts/chat/sign-in")).status, 422, "it has none");
+	assert.equal((await post("/accounts/chat/remove")).status, 200);
+	assert.deepEqual(
+		(await get("/accounts")).accounts.map((a: any) => a.id),
+		["chat-work"],
+	);
+	assert.throws(() => readFileSync(join(secrets, "accounts/chat/key")));
 });
 
 test("the profile: checked, in force at once, and schedules follow a new time zone", async (t) => {
@@ -187,15 +264,14 @@ test("the profile: checked, in force at once, and schedules follow a new time zo
 	assert.equal(me().timeZone, "Asia/Ho_Chi_Minh");
 
 	const moved = await post("/profile", { timeZone: "Europe/Berlin", language: "en", assistant: "Ada" });
-	assert.deepEqual([moved.status, moved.restart], [200, false]);
+	assert.equal(moved.status, 200);
 	const { next_at } = (await managed.schedules.get(id))!;
 	assert.equal(next_at!.toLocaleTimeString("en-GB", { timeZone: "Europe/Berlin" }), "08:00:00");
 	assert.match((await post("/schedules", { title: "x", text: "y", cron: "0 8 * *" })).said, /[a-z]/);
-	assert.equal((await post("/profile", { google: [] })).restart, true, "accounts are connected at the start");
 
 	setProfile(DEFAULT);
 	assert.ok(await loadProfile(store));
-	assert.deepEqual([me().assistant, me().owner, me().google], ["Ada", "Minh", []]);
+	assert.deepEqual([me().assistant, me().owner], ["Ada", "Minh"]);
 });
 
 test("costs: every model call counts, by day in Vietnam and by what it was for", async () => {
@@ -205,15 +281,15 @@ test("costs: every model call counts, by day in Vietnam and by what it was for",
 		...{ input: 10, output: 5, cacheRead: 0, cacheWrite: 0, totalTokens: 15 },
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: usd },
 	});
-	await spending.add("slack", { model: "m", usage: usage(0.5) });
-	await spending.add("slack", { model: "m", usage: { ...usage(0), totalTokens: 0 } });
-	await spending.add("bank", { model: "m", usage: usage(0.25) });
-	await pool.query("update spending set at = '2026-12-30T16:59:00Z' where purpose = 'slack'");
-	await pool.query("update spending set at = '2026-12-30T17:01:00Z' where purpose = 'bank'");
+	await spending.add("requests", { model: "m", usage: usage(0.5) });
+	await spending.add("requests", { model: "m", usage: { ...usage(0), totalTokens: 0 } });
+	await spending.add("event", { model: "m", usage: usage(0.25) });
+	await pool.query("update spending set at = '2026-12-30T16:59:00Z' where purpose = 'requests'");
+	await pool.query("update spending set at = '2026-12-30T17:01:00Z' where purpose = 'event'");
 	assert.deepEqual(await spending.days(3, new Date("2026-12-31T10:00:00Z")), [
 		{ day: "2026-12-29", usd: 0, calls: 0, by: {} },
-		{ day: "2026-12-30", usd: 0.5, calls: 1, by: { slack: 0.5 } },
-		{ day: "2026-12-31", usd: 0.25, calls: 1, by: { bank: 0.25 } },
+		{ day: "2026-12-30", usd: 0.5, calls: 1, by: { requests: 0.5 } },
+		{ day: "2026-12-31", usd: 0.25, calls: 1, by: { event: 0.25 } },
 	]);
 	assert.equal((await get("/costs?days=7")).days.length, 7);
 
@@ -236,8 +312,7 @@ test("costs: every model call counts, by day in Vietnam and by what it was for",
 		{ purpose: "owner", counted: true },
 	]);
 	// What conversations cost before this table was there.
-	await pool.query("drop table spending; delete from schema_version where version >= 11");
-	await migrate(pool);
+	await pool.query(`drop table spending; ${MIGRATIONS[10]}`);
 	const old = await pool.query("select purpose, model, output > 0 as counted from spending");
 	assert.deepEqual(old.rows, [{ purpose: "earlier", model: "m", counted: true }]);
 });

@@ -1,10 +1,12 @@
 import type {
+	AccountInfo,
 	ApprovalInfo,
 	CostInfo,
 	DeskButton,
 	DeskInfo,
 	MemoryInfo,
 	MessageList,
+	PluginInfo,
 	ProfileInfo,
 	ScheduleInfo,
 	ScriptInfo,
@@ -86,7 +88,9 @@ export const useSchedules = () => useManaged<{ schedules: ScheduleInfo[] }>("sch
 export const useMemory = () => useManaged<MemoryInfo>("memory", "/memory");
 export const useScripts = () => useManaged<{ scripts: ScriptInfo[] }>("scripts", "/scripts");
 export const useScript = (name: string) => useManaged<{ code: string }>(`script ${name}`, `/scripts/${name}`);
-export const useSettings = () => useManaged<SettingsInfo>("settings", "/settings", 15_000);
+export const useSettings = () => useManaged<SettingsInfo>("settings", "/settings");
+export const useAccounts = () => useManaged<{ accounts: AccountInfo[] }>("accounts", "/accounts", 15_000);
+export const usePlugins = () => useManaged<{ plugins: PluginInfo[] }>("plugins", "/plugins");
 export const useProfile = () => useManaged<ProfileInfo>("profile", "/profile");
 export const useCosts = (days: number) =>
 	useQuery({
@@ -224,6 +228,9 @@ export function useEvents(on: boolean): void {
 				void client.invalidateQueries({ queryKey: ["threads"] });
 			},
 			desk: () => void client.invalidateQueries({ queryKey: ["desk"] }),
+			accounts: () => {
+				for (const key of [MANAGED, "desk", "threads"]) void client.invalidateQueries({ queryKey: [key] });
+			},
 		};
 		const open = () => {
 			source = new EventSource(`${API}/events`, { withCredentials: true });

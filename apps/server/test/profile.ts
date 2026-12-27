@@ -1,5 +1,7 @@
 /** Who the tests are about, loaded before each of them. Their expected texts are in Vietnamese. */
+import { BUILT_IN } from "../src/plugins/index.ts";
 import { DEFAULT, type Profile, setProfile } from "../src/profile.ts";
+import { useRefs } from "../src/refs.ts";
 
 export const TESTER: Profile = {
 	...DEFAULT,
@@ -9,9 +11,6 @@ export const TESTER: Profile = {
 	calls: { self: "em", owner: "anh" },
 	timeZone: "Asia/Ho_Chi_Minh",
 	reviewBots: "@claude @codex review",
-	google: [
-		{ name: "work", email: "work@example.com", groups: ["gmail", "calendar", "files"] },
-		{ name: "personal", email: "me@example.com", groups: ["gmail"] },
-	],
 };
 setProfile(TESTER);
+useRefs(BUILT_IN);

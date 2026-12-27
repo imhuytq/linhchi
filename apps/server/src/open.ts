@@ -1,7 +1,13 @@
 import type pg from "pg";
+import { AccountStore } from "./accounts/account-store.ts";
+import { Accounts, type AccountsOptions } from "./accounts/accounts.ts";
+import { Vault } from "./accounts/vault.ts";
 import * as config from "./config.ts";
 import { createPool, lockSingleInstance, migrate } from "./db.ts";
+import type { Assistant } from "./plugin.ts";
+import { loadPlugins } from "./plugins/index.ts";
 import { loadProfile } from "./profile.ts";
+import { useRefs } from "./refs.ts";
 import { Store } from "./store.ts";
 
 export interface Database {
@@ -31,4 +37,24 @@ export async function openDatabase(onLost?: () => void): Promise<Database> {
 		process.exit(1);
 	}
 	return db;
+}
+
+/** For commands, which nobody talks to through a channel. */
+const nobody = new Proxy({} as Assistant, {
+	get: () => () => {
+		throw new Error("Only the running app can do this");
+	},
+});
+
+/** The owner's accounts, still closed. */
+export async function openAccounts(
+	pool: pg.Pool,
+	options: Partial<Pick<AccountsOptions, "assistant" | "changed">> = {},
+): Promise<{ accounts: Accounts; accountStore: AccountStore }> {
+	const plugins = await loadPlugins();
+	useRefs(plugins);
+	const accountStore = new AccountStore(pool);
+	const vault = new Vault(config.secretsPath);
+	const accounts = new Accounts({ store: accountStore, vault, plugins, assistant: () => nobody, ...options });
+	return { accounts, accountStore };
 }

@@ -20,7 +20,7 @@
 		"check": "node apps/server/src/cli/check.ts",
 		"schedule": "node apps/server/src/cli/schedule.ts",
 		"watch": "node apps/server/src/cli/watch.ts",
-		"slack": "node apps/server/src/cli/slack.ts",
+		"requests": "node apps/server/src/cli/requests.ts",
 		"box": "docker build -t linhchi-box apps/server/box",
 		"test": "npm test -w apps/server",
 		"typecheck": "npm run typecheck --workspaces",

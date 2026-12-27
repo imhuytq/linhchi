@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
+import { triagePrompt } from "../src/desk/triage.ts";
+import { workTime } from "../src/desk/worktime.ts";
 import { say } from "../src/i18n/say.ts";
 import { classify } from "../src/memory/memory.ts";
 import { persona } from "../src/persona.ts";
 import { changeProfile, type Profile, setProfile } from "../src/profile.ts";
 import { nextRun } from "../src/schedules/schedules.ts";
-import { allServices } from "../src/services/services.ts";
-import { triagePrompt } from "../src/slack/triage.ts";
-import { workTime } from "../src/slack/worktime.ts";
 import { addDays, at, dayOf, offset, stamp, when } from "../src/time.ts";
 import { TESTER } from "./profile.ts";
 
@@ -16,7 +15,7 @@ const ADA: Profile = {
 	...TESTER,
 	...{ assistant: "Max", owner: "Ada", language: "en", timeZone: "America/New_York" },
 	...{ workdays: [0, 1, 2, 3, 4], opens: "10:00", closes: "16:00" },
-	...{ google: [], ledger: null, cloud: null, reviewBots: "", about: "Teaches maths." },
+	...{ reviewBots: "", about: "Teaches maths." },
 };
 afterEach(() => setProfile(TESTER));
 
@@ -24,7 +23,6 @@ test("takes only what can be used, and names the field that cannot", () => {
 	const ok = changeProfile({ owner: "  Zoë O’Neil ", workdays: [5, 1, 1] }, TESTER);
 	assert.ok("profile" in ok);
 	assert.deepEqual([ok.profile.owner, ok.profile.workdays, ok.profile.assistant], ["Zoë O’Neil", [1, 5], "Linh Chi"]);
-	const google = (over: object) => [{ name: "work", email: "a@b.c", groups: ["gmail"], ...over }];
 	for (const [key, values] of Object.entries({
 		assistant: ["", "a".repeat(41), "x</notes>", "a\nb", 5],
 		owner: [""],
@@ -35,13 +33,6 @@ test("takes only what can be used, and names the field that cannot", () => {
 		opens: ["9:00", "24:00"],
 		closes: ["08:00", "x"],
 		about: ["a".repeat(4001)],
-		google: [google({ name: "Work" }), google({ email: "a" }), google({ groups: [] }), [...google({}), ...google({})]],
-		slackKey: ["../token", "a/x"],
-		ledger: [
-			{ url: "file:///etc/passwd", web: "https://a.b" },
-			{ url: "https://u:p@a.b", web: "https://a.b" },
-		],
-		cloud: [{ project: "x; rm", serviceAccount: "a@b.iam.gserviceaccount.com" }],
 	}))
 		for (const value of values)
 			assert.deepEqual(changeProfile({ [key]: value }, TESTER), { wrong: key }, `${key} ${JSON.stringify(value)}`);
@@ -77,28 +68,17 @@ test("nobody is disturbed outside their own working days and hours", () => {
 
 test("the model hears of this owner only, and of what is connected", () => {
 	setProfile(ADA);
-	const bare = persona(new Set());
+	const bare = persona({ guides: [], requests: false, code: false });
 	assert.match(bare, /^You are Max, the personal assistant of Ada .*Write to the owner in English\./);
 	assert.match(bare, /Teaches maths\./);
 	assert.match(bare, /America\/New_York/);
-	for (const text of [bare, triagePrompt()]) assert.doesNotMatch(text, /Minh|Linh Chi|Vietnam|\bem\b|undefined/);
-	assert.doesNotMatch(bare, /slack_work|bank_notification|gcloud|calendar_|get_code/);
-	assert.match(persona(new Set(["slack", "github"])), /<slack_work>[\s\S]*Never show tokens/);
-
-	setProfile({ ...TESTER, ledger: { url: "http://l/mcp", web: "https://l.example" } });
-	const full = persona(new Set(["gmail_work", "ezbookkeeping"]));
-	assert.match(full, /Call yourself “em” and the owner “anh”/);
-	assert.match(full, /work is work@example\.com \(mail\)/);
-	assert.doesNotMatch(full, /me@example\.com/, "an account without a sign-in is not promised");
-	assert.match(full, /<bank_notification>[\s\S]*https:\/\/l\.example/);
-});
-
-test("services follow the accounts of the profile", () => {
-	const names = () => allServices().map((s) => s.name);
-	assert.ok(names().includes("calendar_work") && names().includes("gmail_personal"));
-	assert.ok(!names().includes("calendar_personal"));
-	setProfile(ADA);
-	assert.ok(!names().some((n) => /work|personal|ezbookkeeping|gcloud/.test(n)));
+	for (const text of [bare, triagePrompt("Chat")]) assert.doesNotMatch(text, /Minh|Linh Chi|Vietnam|\bem\b|undefined/);
+	assert.doesNotMatch(bare, /<requests>|gcloud|calendar_|get_code|Slack|GitHub|Telegram/);
+	const full = persona({ guides: ["Thing: a service."], requests: true, code: true });
+	assert.match(full, /Thing: a service\.[\s\S]*<requests>[\s\S]*Never show tokens/);
+	assert.match(full, /get_code/);
+	setProfile(TESTER);
+	assert.match(persona({ guides: [], requests: false, code: false }), /Call yourself “em” and the owner “anh”/);
 });
 
 test("what a person reads is in their language, and labels of both stay valid", () => {
