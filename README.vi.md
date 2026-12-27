@@ -2,14 +2,14 @@
 
 Một trợ lý riêng cho một người, viết bằng TypeScript trên thư viện vòng lặp agent của [Pi](https://github.com/earendil-works/pi). Trò chuyện qua web, Telegram, terminal hoặc giao diện tự làm; đọc thư, lịch, file, Slack, GitHub, Linear, Notion; nhắc việc, làm việc theo lịch, chạy script. Mọi thứ gửi ra ngoài đều chờ chủ duyệt.
 
-Mỗi người tự cài một bản: khoá Anthropic, tài khoản và database của riêng mình. **Mỗi dịch vụ là một plugin, cần thì thêm, và thêm được nhiều tài khoản.** Không nối gì thì vẫn dùng được trên web. Tên trợ lý, cách xưng hô, ngôn ngữ (Việt hoặc Anh), múi giờ và giờ làm việc nằm trong hồ sơ, không nằm trong code. English: [README.md](README.md).
+Mỗi người tự cài một bản: khoá Anthropic, tài khoản và database của riêng mình. **Mỗi dịch vụ là một plugin, cần thì thêm, và thêm được nhiều tài khoản.** Không nối gì thì vẫn dùng được trên web. Tên trợ lý, cách xưng hô, ngôn ngữ (Việt hoặc Anh), múi giờ và khi nào được làm phiền nằm trong hồ sơ, không nằm trong code. English: [README.md](README.md).
 
 ## Cài cho mình
 
 Cần Node 24. Tải repo về, rồi trong thư mục đó:
 
 1. `npm ci`
-2. `npm run setup` hỏi tên, cách xưng hô, múi giờ, giờ làm và khoá Anthropic. Khoá nằm ở `secrets/` (git bỏ qua), không hiện ra khi gõ. Lệnh cũng tạo `secrets/api-token` để đăng nhập web và thêm bốn lịch mẫu, đều tắt.
+2. `npm run setup` hỏi tên, cách xưng hô, múi giờ, khi nào được làm phiền và khoá Anthropic. Khoá nằm ở `secrets/` (git bỏ qua), không hiện ra khi gõ. Lệnh cũng tạo `secrets/api-token` để đăng nhập web và thêm bốn lịch mẫu, đều tắt.
 3. `npm run web` dựng giao diện web, làm lại mỗi khi `apps/web/` đổi.
 4. `npm start`, mở http://127.0.0.1:8787 rồi dán khoá (trên Mac: `pbcopy < secrets/api-token`).
 
@@ -29,16 +29,23 @@ Có sẵn: Telegram, Slack, Google, GitHub, Notion, Linear, ezBookkeeping, Googl
 
 ### Đổi lại sau này
 
-- Trên web, mục **Cài đặt**: ngôn ngữ, tên, xưng hô, múi giờ, giờ làm, có hiệu lực ngay. Ô "Điều trợ lý luôn cần biết" là nơi ghi những gì riêng của mình, như tài khoản nào dùng cho việc công ty.
+- Trên web, mục **Cài đặt**: ngôn ngữ, tên, xưng hô, múi giờ, khi nào được làm phiền, có hiệu lực ngay. Ô "Điều trợ lý luôn cần biết" là nơi ghi những gì riêng của mình, như tài khoản nào dùng cho việc công ty.
 - Hoặc chạy lại `npm run setup`, Enter để giữ giá trị cũ. Khoá đã có thì không bị thay.
 - Hoặc `npm run setup -- ho-so.json` với những mục cần đổi. Tên các mục ở `Profile` trong `apps/server/src/profile.ts`.
-- Đổi ngôn ngữ thì giao diện, thẻ và lời trợ lý đổi theo. Topic, ghi chú và lịch đã có giữ nguyên chữ cũ.
+- Đổi ngôn ngữ thì giao diện, thẻ và lời trợ lý đổi theo. Kênh, ghi chú và lịch đã có giữ nguyên chữ cũ.
+
+### Mọi thứ và các kênh
+
+- **Mọi thứ** luôn có sẵn: nói chuyện chung ở đây, và mọi việc đang chờ bạn (yêu cầu, thẻ duyệt, tin soạn sẵn) của tất cả các kênh cũng hiện ở đây. Tin khác trong kênh chỉ hiện một dòng, như "Trang thanh toán: có 3 tin mới".
+- **Kênh** gom một chuyện vào một chỗ, có hội thoại và việc riêng. Đặt tên và một câu "Những gì vào đây", ví dụ "ai đó nhờ review hoặc approve một pull request". Trợ lý dựa vào câu đó để xếp tin; không hợp kênh nào thì ở lại Mọi thứ.
+- Chuyện nhắc tới 3 lần mà chưa có kênh thì trợ lý gợi ý tạo. Chỉ bạn bấm hoặc bảo thì kênh mới được tạo; đã bấm Không cần thì thôi.
+- Trả lời thẻ ở kênh hay ở Mọi thứ đều được, bấm một nơi thì nơi kia cũng xong. Đóng kênh thì việc còn chờ chuyển về Mọi thứ, nội dung cũ vẫn xem lại được, nhắn vào là kênh mở lại.
 
 ### Dùng hằng ngày
 
-- Trong Telegram: `/new` (hoặc `/moi`) bắt đầu lại, `/stop` (`/dung`) dừng việc đang chạy, `/notices` (`/thongbao`) chọn topic này làm nơi nhận thông báo, `/close` (`/dong`) đóng topic công việc.
+- Trong Telegram: `/new` (hoặc `/moi`) bắt đầu lại, `/stop` (`/dung`) dừng việc đang chạy, `/close` (`/dong`) đóng kênh của topic này. Chat chính là Mọi thứ, mỗi topic là một kênh; tạo topic mới trong Telegram cũng là tạo kênh.
 - Lịch hẹn: nhắn trợ lý ("mỗi thứ Sáu 16 giờ nhắc viết báo cáo"), dùng mục Lịch trên web, hoặc `npm run schedule`: `-- resume L1` bật, `pause`, `run` chạy thử, `remove` xoá. App đang chạy nhận thay đổi trong khoảng 15 giây.
-- `npm run watch` bật tắt việc theo dõi từng tài khoản. `npm run requests` liệt kê topic và việc đang chờ. `npm run chat` trò chuyện trong terminal.
+- `npm run watch` bật tắt việc theo dõi từng tài khoản. `npm run requests` liệt kê kênh và việc đang chờ. `npm run chat` trò chuyện trong terminal.
 
 ### Khi sửa code
 
@@ -69,7 +76,7 @@ Trong `apps/server/src/`, mỗi thư mục một mảng. File ở gốc là ph�
 | **`plugins/`** | **Mỗi dịch vụ một thư mục.** Lõi không nhắc tên dịch vụ nào, có test giữ luật này |
 | **`accounts/`** | **Tài khoản:** mở, đóng, nối lại, đăng nhập, khoá, theo dõi thư và lịch họp |
 | **`engine/`** | **Hội thoại với model:** hàng đợi, một lượt chạy, thẻ duyệt, nén, hiện kết quả ra các kênh |
-| **`desk/`** | **Việc người khác nhờ:** nhận tin mới, đọc ngữ cảnh, phân loại, gắn topic, thẻ, nhắc, soạn tin, thói quen |
+| **`desk/`** | **Việc người khác nhờ:** nhận tin mới, đọc ngữ cảnh, phân loại, xếp vào kênh, thẻ, nhắc, soạn tin, thói quen |
 | **`schedules/`** | **Việc theo giờ:** lịch hẹn, lịch canh |
 | **`box/`** | **Script và code** trong hộp cách ly |
 | **`memory/`** | **Ghi chú và tìm kiếm** |
@@ -87,29 +94,29 @@ Trong `apps/web`: `src/lib/` gọi API và giữ dữ liệu, `src/components/` 
 - **Lịch canh** ("khi nào PR này merge thì báo bạn"): mỗi lượt code gọi một công cụ chỉ đọc và so với lần trước. Giống thì im lặng, không gọi model. Khác thì một lượt gọi model không có công cụ xem những dòng thêm, mất và quyết định có nhắn không, khoảng 0,01 USD. Kiểm tra lỗi 3 lần liền thì báo một lần, lịch thưa thì báo ngay. Đạt điều kiện dừng thì lịch tự xoá. Mười lần liền có đổi mà không đáng báo thì app gợi ý giãn lịch. Kết quả lần trước lưu ở cột `seen`.
 - **Theo dõi liên tục:** bật tắt cho từng tài khoản ở trang Kết nối. Không phải lịch hẹn nên không sửa qua chat.
 - **Google hỏi xác nhận** khi đọc thư hoặc file của người ngoài: hiện thành thẻ, chờ 4 phút. Hết giờ, nhắn tin mới hay khởi động lại đều tính là không. Form đòi nhập thêm dữ liệu thì bị từ chối.
-- **Hội thoại** có mã riêng, topic Telegram chỉ là nơi hiển thị.
+- **Hội thoại** có mã riêng, topic Telegram chỉ là nơi hiển thị. Kênh (trong code gọi là `topic`) là một hội thoại có tên và mô tả.
 - **Sập giữa lúc đang ghi:** không tự làm lại, vì có thể đã ghi xong. Trợ lý báo là không rõ kết quả.
-- **Nén:** khi hội thoại vượt 100.000 token, model viết tóm tắt và giữ nguyên văn 6 tin gần nhất. Bản đầy đủ vẫn ở database.
+- **Nén:** khi hội thoại vượt 100.000 token, model viết tóm tắt và giữ nguyên văn 6 tin gần nhất. Hội thoại quá 20.000 token mà im 4 phút thì cũng tự tóm tắt, kịp trước khi bộ nhớ đệm hết hạn, để tin sau không phải trả tiền cho cả đoạn dài. Bản đầy đủ vẫn ở database và vẫn cuộn xem được.
 - **Log** chỉ có tên, số lượng và loại lỗi, không có nội dung tin nhắn hay token.
 
 ## Theo dõi Slack
 
 - **Nhận tin:** tài khoản có app-level token thì Slack báo ngay khi có tin (Socket Mode, app tự mở kết nối, không cần địa chỉ công khai). Tìm lại mỗi 10 phút và sau mỗi lần nối lại để lấy tin bị lỡ. Không có token hoặc đang mất kết nối thì tìm mỗi phút.
 - **Đọc:** chỉ trong các kênh và chat của bạn. Lấy tin riêng, nhóm riêng, thread có nhắc tới bạn hoặc bạn có tham gia. Chờ yên lặng để gom tin: 10 giây nếu nhắc tên bạn trong kênh hoặc có chữ như "gấp", "duyệt", "prod"; 25 giây với chat riêng; 1 phút với nơi khác; tối đa 5 phút. Tin của bot không tự mở yêu cầu. Khi bật thì chỉ đọc từ lúc đó. Máy tắt lâu thì đọc bù tối đa 3 ngày.
-- **Gắn topic:** PR, mã Linear hoặc task đã biết trước, rồi tới thread đã biết, sau đó mới tới ý kiến của model. Không chắc thì hiện nút cho bạn chọn và nhớ lựa chọn đó. Việc nhanh vào ba topic cố định: Yêu cầu review, Deploy & vận hành, Cần trả lời.
+- **Xếp vào kênh:** PR, mã Linear hoặc task đã biết trước, rồi tới thread đã biết, sau đó mới tới ý kiến của model dựa trên mô tả từng kênh. Không chắc thì hiện nút cho bạn chọn và nhớ lựa chọn đó. Không hợp kênh nào thì ở Mọi thứ.
 - **Tin mơ hồ** như "xem giúp em cái này": model thấy 15 tin trước, tên file, tin được dẫn lại hoặc dẫn link tới. Chưa đủ thì được xin xem tin cũ tới 3 ngày hoặc ảnh, tối đa 2 lần; code chỉ lấy trong chính cuộc trò chuyện đó. Thẻ ghi vì sao đoán như vậy, có nút **Không phải cái này**. Không biết là gì thì nói thẳng và soạn sẵn câu hỏi lại. Xem ảnh cần thêm quyền `files:read` cho token Slack, chưa có thì chỉ thấy tên file.
-- **Nhờ review:** nút trên thẻ comment đúng câu ghi trên nút (`@claude @codex review`, sau khi họ sửa là `@claude @codex review changed`) bằng tài khoản của bạn. Bạn tự comment trên GitHub thì app cũng nhận ra. Bot xong thì app tóm tắt lỗi và soạn tin trả lời vào thread của tin nhờ. Không có lỗi thì nhắc bạn vào approve. Một bot im lặng quá 10 phút thì dùng kết quả của bot kia, quá 45 phút không bot nào trả lời thì báo bạn.
+- **Nhờ review:** nếu trong tài khoản GitHub (trang Kết nối) có ghi câu gọi bot, như `@claude review`, thẻ có nút comment đúng câu đó bằng tài khoản của bạn. Mặc định để trống, không có nút. Bạn tự comment trên GitHub thì app cũng nhận ra. Bot xong thì app tóm tắt lỗi và soạn tin trả lời vào thread của tin nhờ. Không có lỗi thì nhắc bạn vào approve. Một bot im lặng quá 10 phút thì dùng kết quả của bot kia, quá 45 phút không bot nào trả lời thì báo bạn.
 - **Duyệt deploy:** bạn duyệt ở nơi quen thuộc rồi bấm nút báo đã duyệt, app soạn sẵn tin "approved".
 - **Tin soạn sẵn** chỉ gửi khi bạn bấm **Gửi**, đúng nguyên văn trên thẻ, một lần, trong 24 giờ. Không rõ đã gửi được chưa thì không tự gửi lại. Gửi xong, yêu cầu chuyển sang chờ họ và không nhắc nữa cho tới khi họ trả lời.
 - **Việc giống lần trước:** trước khi phân loại, code tìm 5 việc đã xong có chữ giống tin mới; model chọn nếu đúng là cùng chuyện, thẻ ghi "Giống R12" kèm kết quả lần đó và link.
-- **Topic cũ:** topic đã im quá 45 ngày vẫn được xét lại nếu tin mới nhắc tới ít nhất nửa số từ trong tên.
+- **Kênh lâu không dùng:** kênh đã im quá 45 ngày vẫn được xét lại nếu tin mới nhắc tới ít nhất nửa số từ trong tên.
 - **Thói quen** (ai làm mảng nào, cách xưng hô, việc nào bỏ qua) nằm trong bảng `habits`. Bạn nhắn trợ lý để thêm, sửa, bỏ. Mỗi ngày làm việc một lần, nếu bạn đã sửa từ 3 lần trở lên, app tìm điều lặp lại và hỏi; bạn bấm **Đúng** thì mới áp dụng.
-- **Thẻ:** mỗi yêu cầu một thẻ có mã R, tin mới về cùng yêu cầu thì sửa thẻ cũ. Nút: Xong, Nhắc sau (2 giờ), Bỏ qua, Đổi topic. Trả lời thẻ hoặc nhắn trong topic để trợ lý soạn tin Slack, gửi vẫn phải duyệt. Gửi tới nơi chưa từng xuất hiện trong topic thì thẻ duyệt có cảnh báo.
+- **Thẻ:** mỗi yêu cầu một thẻ có mã R, tin mới về cùng yêu cầu thì sửa thẻ cũ. Nút: Xong, Nhắc sau (2 giờ), Bỏ qua, Đổi kênh. Trả lời thẻ hoặc nhắn trong kênh để trợ lý soạn tin Slack, gửi vẫn phải duyệt. Gửi tới nơi chưa từng xuất hiện trong kênh thì thẻ duyệt có cảnh báo.
 - **Tự đóng** khi bạn đã trả lời trên Slack, thả biểu tượng như ✅ 👍 (👀 không tính), đã review PR, hoặc PR đã merge hay đóng. Kiểm tra lại trước mỗi lần nhắc và mỗi giờ, PR thì mỗi 5 phút.
-- **Nhắc:** vận hành sau 30 phút rồi 2 giờ, review sau 1 giờ rồi sáng hôm sau, câu hỏi sau 30 phút rồi sáng hôm sau. Chỉ 9:00 tới 18:00 thứ Hai tới thứ Sáu, trừ việc gấp. Tối đa 2 lần, sau đó chỉ còn trong danh sách gửi kèm báo cáo sáng (nếu lịch Bản tin sáng bật). Nhiều việc đến hạn cùng lúc gộp một tin.
-- `/close` trong topic công việc: ngừng gắn tin mới vào đó và bỏ các yêu cầu còn chờ. Đổi tên topic trong Telegram thì tên trong app đổi theo.
+- **Nhắc:** việc gấp sau 30 phút rồi 2 giờ, việc khác sau 1 giờ rồi sáng hôm sau. Nếu bạn chọn "Chỉ trong giờ" ở Cài đặt thì ngoài giờ đó chỉ nhắc việc gấp. Tối đa 2 lần, sau đó chỉ còn trong danh sách gửi kèm báo cáo sáng (nếu lịch Bản tin sáng bật). Nhiều việc đến hạn cùng lúc gộp một tin.
+- Đổi tên topic trong Telegram thì tên kênh đổi theo.
 - **An toàn:** model đọc Slack và kết quả bot không có công cụ nào, chỉ gắn nhãn và viết nháp; đường link, tên người và nơi gửi do code lấy từ tin gốc. Chữ trông giống bí mật được che trước khi gửi cho model và Telegram, nhưng không chắc che hết. Tối đa 60 lượt gọi model mỗi giờ, quá thì chờ giờ sau.
-- **Chưa làm được:** việc đã xong ở nơi khác mà không ai nhắc lại thì vẫn hiện là đang chờ. Model có thể xếp nhầm, hoặc đóng nhầm một thẻ vì lời người khác nói. Chưa nhắc chiều ngược lại (bạn nhờ mà người khác chưa trả lời). Linear và email chưa vào chung topic.
+- **Chưa làm được:** việc đã xong ở nơi khác mà không ai nhắc lại thì vẫn hiện là đang chờ. Model có thể xếp nhầm, hoặc đóng nhầm một thẻ vì lời người khác nói. Chưa nhắc chiều ngược lại (bạn nhờ mà người khác chưa trả lời). Lịch hẹn chưa chọn được kênh để gửi kết quả, luôn vào Mọi thứ. Thông báo do code tự viết, không qua model, cũng vậy.
 
 ### Bật nhận tin tức thì
 
@@ -162,7 +169,7 @@ Vì vậy chưa thêm vector. Nên đo lại bằng câu hỏi thật của bạ
 
 ## Giao diện web
 
-- **Hôm nay:** thẻ chờ duyệt, việc chờ bạn (gấp lên trước), tin soạn sẵn sửa được rồi mới gửi, việc đang chờ người khác. **Công việc:** các topic. **Chat:** mọi hội thoại, gồm cả các topic Telegram. **Duyệt:** các thẻ chờ duyệt.
+- **Mọi thứ và từng kênh:** tin nhắn, việc, thẻ duyệt xếp theo thời gian. Nút "N đang chờ" chỉ hiện những gì cần bạn, gấp lên trước. Bút chì để sửa tên, mô tả hoặc đóng kênh. Trên điện thoại, danh sách kênh là trang đầu. **Hội thoại khác:** những cuộc trò chuyện không thuộc kênh nào.
 - **Lịch:** thêm, sửa, bật tắt, chạy thử, xoá. Lịch canh phải nhờ trợ lý tạo trong chat, sau đó sửa ở đây được. **Trí nhớ:** ghi chú và thói quen, qua cùng bộ lọc như khi trợ lý tự ghi. **Script:** xem, sửa, xoá; muốn chạy thì nhờ trong chat. **Kết nối:** thêm, sửa, tắt, gỡ tài khoản, bật tắt theo dõi, kênh và người không đọc, quyền của từng công cụ. **Cài đặt:** hồ sơ của bạn.
 - **Chi phí** (bảng `spending`): mọi lượt gọi model, theo ngày của bạn và theo việc. Tính theo giá niêm yết nên có thể lệch hoá đơn. Phần trước khi có bảng này lấy lại từ hội thoại, không gồm các lượt phân loại Slack và nén.
 - Dùng chung dữ liệu với Telegram: bấm ở một nơi thì nơi kia đổi theo. Nhắn trên web vào hội thoại của Telegram thì câu trả lời cũng hiện ở Telegram.

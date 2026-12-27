@@ -1,6 +1,5 @@
 import { ChevronDownIcon } from "lucide-react";
-import { useState } from "react";
-import { Link } from "react-router";
+import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -47,8 +46,8 @@ function LongDiff({ approval }: { approval: string }) {
 	);
 }
 
-/** Shows all of what will happen before it can be allowed. */
-export function ApprovalCard({ approval: a, link }: { approval: ApprovalInfo; link?: boolean }) {
+/** Shows all of what will happen before it can be allowed. `from`: which conversation asks, when it is another one. */
+export function ApprovalCard({ approval: a, from }: { approval: ApprovalInfo; from?: ReactNode }) {
 	const words = say().approvals;
 	const decide = useDecide();
 	const [title, ...rest] = a.preview.split("\n");
@@ -81,14 +80,7 @@ export function ApprovalCard({ approval: a, link }: { approval: ApprovalInfo; li
 				</Button>
 				<span className="ms-auto text-xs text-muted-foreground">
 					{when(a.at)}
-					{link && (
-						<>
-							{" · "}
-							<Link className="underline underline-offset-3" to={`/chat/${a.thread}`}>
-								{words.open}
-							</Link>
-						</>
-					)}
+					{from && <> · {from}</>}
 				</span>
 			</footer>
 		</article>

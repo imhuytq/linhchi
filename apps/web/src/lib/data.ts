@@ -1,6 +1,7 @@
 import type {
 	AccountInfo,
 	ApprovalInfo,
+	ClosedRequest,
 	CostInfo,
 	DeskButton,
 	DeskInfo,
@@ -15,7 +16,7 @@ import type {
 	SettingsInfo,
 	SkillsInfo,
 	ThreadList,
-	TopicDetail,
+	TopicList,
 } from "@linhchi/api";
 import {
 	type InfiniteData,
@@ -54,8 +55,29 @@ export const signIn = async (token: string) => {
 };
 
 export const useDesk = () => useQuery({ queryKey: ["desk"], queryFn: () => get<DeskInfo>("/desk") });
-export const useTopic = (id: number | null) =>
-	useQuery({ queryKey: ["desk", "topic", id], queryFn: () => get<TopicDetail>(`/topics/${id}`), enabled: id !== null });
+const TOPICS = ["desk", "topics"];
+/** The channels, with the main conversation. */
+export const useTopics = () => useQuery({ queryKey: TOPICS, queryFn: () => get<TopicList>("/topics") });
+/** What was settled or noted there; 0: in the main conversation. */
+export const useRecent = (topic: number) =>
+	useQuery({
+		queryKey: ["desk", "recent", topic],
+		queryFn: async () => (await get<{ recent: ClosedRequest[] }>(`/topics/${topic}/recent`)).recent,
+	});
+/** Makes a channel, or changes one. Resolves to its number. */
+export const useSaveTopic = () =>
+	useMutation({
+		mutationFn: async ({ id, ...change }: { id?: number; title?: string; about?: string; closed?: boolean }) =>
+			id === undefined
+				? (await post<{ id: number }>("/topics", change)).id
+				: post(`/topics/${id}`, change).then(() => id),
+		onSettled: () => client.invalidateQueries({ queryKey: ["desk"] }),
+	});
+/** The owner sees this conversation, so nothing in it is new any more. */
+export const markSeen = (thread: string) =>
+	post(`/threads/${thread}/seen`)
+		.then(() => client.invalidateQueries({ queryKey: TOPICS }))
+		.catch(() => {});
 export const useChoices = (request: number, enabled: boolean) =>
 	useQuery({
 		queryKey: ["desk", "choices", request],
@@ -109,14 +131,13 @@ export const useChange = () =>
 	});
 
 const messagesKey = (thread: string) => ["messages", thread];
-export function useMessages(thread: string | null) {
+export function useMessages(thread: string) {
 	const query = useInfiniteQuery({
-		queryKey: messagesKey(thread ?? ""),
+		queryKey: messagesKey(thread),
 		queryFn: ({ pageParam }) =>
 			get<MessageList>(`/threads/${thread}/messages?limit=${PAGE}${pageParam ? `&before=${pageParam}` : ""}`),
 		initialPageParam: 0,
 		getNextPageParam: (last) => (last.messages.length === PAGE ? last.messages[0]!.id : undefined),
-		enabled: thread !== null,
 	});
 	const pages = query.data?.pages ?? [];
 	return {
@@ -148,24 +169,21 @@ export const useDecide = () =>
 	});
 
 export interface Outgoing {
-	/** Null starts a new conversation. */
-	thread: string | null;
+	thread: string;
 	text: string;
 	/** The same for every attempt to send this message, so it arrives once. */
 	key: string;
 	/** The request it is about. */
 	request?: number | undefined;
 }
-/** Resolves to the conversation it went to. */
 export const useSend = () => {
 	const cache = useQueryClient();
 	return useMutation({
 		mutationFn: async ({ thread, text, key, request }: Outgoing) => {
-			const id = thread ?? (await post<{ id: string }>("/threads")).id;
-			await post(`/threads/${id}/messages`, { text, key, ...(request ? { request } : {}) });
-			await cache.invalidateQueries({ queryKey: messagesKey(id) });
-			void cache.invalidateQueries({ queryKey: ["threads"] });
-			return id;
+			await post(`/threads/${thread}/messages`, { text, key, ...(request ? { request } : {}) });
+			await cache.invalidateQueries({ queryKey: messagesKey(thread) });
+			// Writing in a closed channel opens it again.
+			for (const key of [["threads"], TOPICS]) void cache.invalidateQueries({ queryKey: key });
 		},
 	});
 };
@@ -183,7 +201,7 @@ const watch = (watcher: () => void) => {
 	watchers.add(watcher);
 	return () => watchers.delete(watcher);
 };
-export const useLive = (thread: string | null) => useSyncExternalStore(watch, () => (thread && live.get(thread)) || "");
+export const useLive = (thread: string) => useSyncExternalStore(watch, () => live.get(thread) ?? "");
 export const useConnected = () => useSyncExternalStore(watch, () => connected);
 
 /** Follows the server and fetches again what it says has changed. */
@@ -204,7 +222,7 @@ export function useEvents(on: boolean): void {
 		const on_ = {
 			message: (e: ServerEvent & { type: "message" }) => {
 				void refetchMessages(e.thread);
-				void client.invalidateQueries({ queryKey: ["threads"] });
+				for (const key of [["threads"], TOPICS]) void client.invalidateQueries({ queryKey: key });
 			},
 			live: (e: ServerEvent & { type: "live" }) => {
 				if (e.text === null) {

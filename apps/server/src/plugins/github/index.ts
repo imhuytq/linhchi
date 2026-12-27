@@ -21,8 +21,8 @@ export default definePlugin({
 			type: "text",
 			label: { en: "Comment that calls review bots", vi: "Câu comment để gọi bot review" },
 			help: {
-				en: "For example @claude review. Requests to review a pull request then get a button that writes it. Empty: no button.",
-				vi: "Ví dụ @claude review. Khi có người nhờ review PR, thẻ sẽ có nút để viết câu này. Để trống thì không có nút.",
+				en: "For example @claude review. Requests to review a pull request then get a button that writes it. Only answers by Claude and Codex are understood. Empty: no button.",
+				vi: "Ví dụ @claude review. Khi có người nhờ review PR, thẻ sẽ có nút để viết câu này. Hiện chỉ đọc được câu trả lời của Claude và Codex. Để trống thì không có nút.",
 			},
 			optional: true,
 		},

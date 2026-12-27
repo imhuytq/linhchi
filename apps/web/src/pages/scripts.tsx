@@ -64,7 +64,7 @@ function Opened({ script }: { script: ScriptInfo }) {
 				<Button
 					size="sm"
 					variant="outline"
-					onClick={() => navigate("/chat/new", { state: { draft: say().scripts.please(script.name) } })}
+					onClick={() => navigate("/main", { state: { draft: say().scripts.please(script.name) } })}
 				>
 					{say().scripts.ask}
 				</Button>

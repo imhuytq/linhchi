@@ -1,26 +1,24 @@
 import {
 	BrainIcon,
 	CalendarClockIcon,
-	ChevronRightIcon,
 	CoinsIcon,
-	FolderIcon,
-	HouseIcon,
 	type LucideIcon,
-	MenuIcon,
-	MessageSquareIcon,
+	MessagesSquareIcon,
 	PlugIcon,
+	PlusIcon,
 	SettingsIcon,
-	ShieldCheckIcon,
 	TerminalIcon,
 } from "lucide-react";
-import { Link, Navigate, NavLink, Route, Routes, useLocation } from "react-router";
-import { Page } from "@/components/page";
+import type { ReactNode } from "react";
+import { Navigate, NavLink, Route, Routes, useLocation } from "react-router";
+import { Problem } from "@/components/page";
 import { Button } from "@/components/ui/button";
 import { say, speak } from "@/i18n/say";
-import { useApprovals, useConnected, useDesk, useEvents, useSession } from "@/lib/data";
+import { useApprovals, useConnected, useDesk, useEvents, useSession, useTopics } from "@/lib/data";
 import { cn } from "@/lib/utils";
-import { Approvals } from "@/pages/approvals";
-import { Chats } from "@/pages/chats";
+import { useWide } from "@/lib/wide";
+import { Back, ChannelLink, ChannelPage, EverythingPage, isMine, NewChannelPage } from "@/pages/channel";
+import { OtherPage, OthersPage, useOthers } from "@/pages/chats";
 import { ConnectionsPage } from "@/pages/connections";
 import { CostsPage } from "@/pages/costs";
 import { MemoryPage } from "@/pages/memory";
@@ -28,12 +26,9 @@ import { SchedulesPage } from "@/pages/schedules";
 import { ScriptsPage } from "@/pages/scripts";
 import { SettingsPage } from "@/pages/settings";
 import { SignIn } from "@/pages/sign-in";
-import { Today } from "@/pages/today";
-import { Topic, Work } from "@/pages/work";
 
 type Words = ReturnType<typeof say>;
-/** Beside the daily ones on a computer, behind "More" on a phone. */
-const MORE: { to: string; icon: LucideIcon; name: keyof Words["nav"] }[] = [
+const MORE: { to: string; icon: LucideIcon; name: Exclude<keyof Words["nav"], "main" | "others" | "back"> }[] = [
 	{ to: "/schedules", icon: CalendarClockIcon, name: "schedules" },
 	{ to: "/memory", icon: BrainIcon, name: "memory" },
 	{ to: "/scripts", icon: TerminalIcon, name: "scripts" },
@@ -42,115 +37,125 @@ const MORE: { to: string; icon: LucideIcon; name: keyof Words["nav"] }[] = [
 	{ to: "/settings", icon: SettingsIcon, name: "settings" },
 ];
 
-const More = () => (
-	<Page title={say().nav.more}>
-		<ul className="divide-y border-y">
-			{MORE.map(({ to, icon: Icon, name }) => (
-				<li key={to}>
-					<Link to={to} className="flex items-center gap-3 px-1 py-3">
-						<Icon className="size-5 text-muted-foreground" aria-hidden />
-						<span className="flex-1">{say().nav[name]}</span>
-						<ChevronRightIcon className="size-4 text-muted-foreground" aria-hidden />
-					</Link>
-				</li>
-			))}
-		</ul>
-	</Page>
+const Item = ({ to, icon: Icon, children }: { to: string; icon: LucideIcon; children: ReactNode }) => (
+	<NavLink
+		to={to}
+		className={({ isActive }) =>
+			cn(
+				"flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-muted-foreground hover:text-foreground md:py-1.5",
+				isActive && "font-medium text-foreground md:bg-sidebar-accent",
+			)
+		}
+	>
+		<Icon className="size-4" aria-hidden />
+		{children}
+	</NavLink>
+);
+const Heading = ({ children }: { children: ReactNode }) => (
+	<h2 className="px-3 pt-5 pb-1 text-xs font-medium text-muted-foreground">{children}</h2>
 );
 
-function Tab({
-	to,
-	icon: Icon,
-	label,
-	count,
-	on,
-	className,
-}: {
-	to: string;
-	icon: LucideIcon;
-	label: string;
-	count?: number;
-	/** Also lit for pages that are reached through it. */
-	on?: boolean;
-	className?: string;
-}) {
+/** The channels, and below them everything that is set up now and then. */
+function List({ assistant }: { assistant: string }) {
+	const { nav, channels: words, chat } = say();
+	const { data, isError, refetch } = useTopics();
+	const requests = useDesk().data?.requests.filter(isMine) ?? [];
+	const approvals = useApprovals().data ?? [];
+	const others = useOthers();
+	const link = (t: NonNullable<typeof data>["topics"][number]) => {
+		const open =
+			requests.filter((r) => r.topic === t.id).length + approvals.filter((a) => a.thread === t.thread).length;
+		return <ChannelLink key={t.id} to={`/c/${t.id}`} title={t.title} open={open} news={t.news} />;
+	};
+	const closed = data?.topics.filter((t) => t.closed) ?? [];
+	const open = data?.topics.filter((t) => !t.closed) ?? [];
 	return (
-		<NavLink
-			to={to}
-			end={to === "/"}
-			className={({ isActive }) =>
-				cn(
-					"relative flex flex-1 flex-col items-center gap-1 rounded-lg px-1 py-2 text-xs whitespace-nowrap text-muted-foreground hover:text-foreground md:flex-none md:flex-row md:gap-3 md:px-3 md:text-sm",
-					(isActive || on) && "font-medium text-foreground md:bg-sidebar-accent",
-					className,
-				)
-			}
+		<nav
+			aria-label={nav.main}
+			className="flex min-h-0 w-full flex-1 flex-col overflow-y-auto bg-sidebar p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:w-60 md:flex-none md:border-e"
 		>
-			<Icon className="size-5 md:size-4" aria-hidden />
-			{label}
-			{!!count && (
-				<span className="absolute start-1/2 top-1 ms-2 rounded-full bg-primary px-1.5 text-[11px] text-primary-foreground tabular-nums md:static md:ms-auto">
-					{count}
-				</span>
+			<p className="px-3 py-2 font-medium">{assistant}</p>
+			<ChannelLink
+				to="/main"
+				title={words.everything}
+				open={requests.length + approvals.length}
+				news={data?.main.news ?? 0}
+			/>
+			<Heading>{words.title}</Heading>
+			{isError && !data && <Problem retry={refetch} />}
+			{open.map(link)}
+			{data && open.length === 0 && <p className="px-3 py-1 text-xs text-muted-foreground">{words.none}</p>}
+			<Item to="/new" icon={PlusIcon}>
+				{words.add}
+			</Item>
+			{closed.length > 0 && (
+				<details className="text-muted-foreground">
+					<summary className="cursor-pointer rounded-lg px-3 py-2.5 text-xs hover:text-foreground md:py-1.5">
+						{words.closedOnes(closed.length)}
+					</summary>
+					{closed.map(link)}
+				</details>
 			)}
-		</NavLink>
+			<Heading>{nav.others}</Heading>
+			{MORE.map(({ to, icon, name }) => (
+				<Item key={to} to={to} icon={icon}>
+					{nav[name]}
+				</Item>
+			))}
+			{others.length > 0 && (
+				<Item to="/chat" icon={MessagesSquareIcon}>
+					{chat.old}
+				</Item>
+			)}
+		</nav>
 	);
 }
 
 function Shell({ assistant }: { assistant: string }) {
-	const { nav, offline } = say();
 	useEvents(true);
 	const connected = useConnected();
+	const wide = useWide();
 	const { pathname } = useLocation();
-	const approvals = useApprovals().data?.length ?? 0;
-	const requests = useDesk().data?.requests.filter((r) => r.waitsOn === "owner" || r.drafts.length > 0).length ?? 0;
+	const isList = !wide && pathname === "/";
+	// These have the way back in their own first line.
+	const hasBack = pathname === "/main" || /^\/(c|chat)\/./.test(pathname);
 	return (
-		<div className="flex h-dvh flex-col-reverse md:flex-row">
-			<nav
-				aria-label={nav.main}
-				className="flex gap-1 border-t bg-sidebar p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:w-48 md:flex-col md:border-e md:border-t-0"
-			>
-				<p className="hidden px-3 py-2 font-medium md:block">{assistant}</p>
-				<Tab to="/" icon={HouseIcon} label={nav.today} count={requests + approvals} />
-				<Tab to="/work" icon={FolderIcon} label={nav.work} />
-				<Tab to="/chat" icon={MessageSquareIcon} label={nav.chat} />
-				<Tab to="/approvals" icon={ShieldCheckIcon} label={nav.approvals} count={approvals} />
-				<Tab
-					to="/more"
-					icon={MenuIcon}
-					label={nav.more}
-					on={MORE.some((m) => m.to === pathname)}
-					className="md:hidden"
-				/>
-				{MORE.map(({ name, ...m }, i) => (
-					<Tab key={m.to} {...m} label={nav[name]} className={cn("hidden md:flex", i === 0 && "md:mt-4")} />
-				))}
-			</nav>
-			<main className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-				{!connected && (
-					<p role="status" className="bg-muted px-4 py-1.5 text-center text-xs">
-						{offline}
-					</p>
+		<div className="flex h-dvh flex-col">
+			{!connected && (
+				<p role="status" className="bg-muted px-4 py-1.5 text-center text-xs">
+					{say().offline}
+				</p>
+			)}
+			<div className="flex min-h-0 flex-1">
+				{(wide || isList) && <List assistant={assistant} />}
+				{!isList && (
+					<main className="flex min-h-0 min-w-0 flex-1 flex-col">
+						{!wide && !hasBack && (
+							<div className="border-b px-4 py-2">
+								<Back />
+							</div>
+						)}
+						<div className="flex min-h-0 flex-1">
+							<Routes>
+								{["/", "/main"].map((path) => (
+									<Route key={path} path={path} element={<EverythingPage />} />
+								))}
+								<Route path="/c/:id" element={<ChannelPage />} />
+								<Route path="/new" element={<NewChannelPage />} />
+								<Route path="/chat" element={<OthersPage />} />
+								<Route path="/chat/:id" element={<OtherPage />} />
+								<Route path="/schedules" element={<SchedulesPage />} />
+								<Route path="/memory" element={<MemoryPage />} />
+								<Route path="/scripts" element={<ScriptsPage />} />
+								<Route path="/costs" element={<CostsPage />} />
+								<Route path="/connections" element={<ConnectionsPage />} />
+								<Route path="/settings" element={<SettingsPage />} />
+								<Route path="*" element={<Navigate to="/" replace />} />
+							</Routes>
+						</div>
+					</main>
 				)}
-				<div className="flex min-h-0 flex-1">
-					<Routes>
-						<Route path="/" element={<Today />} />
-						<Route path="/work" element={<Work />} />
-						<Route path="/work/:id" element={<Topic />} />
-						<Route path="/chat" element={<Chats />} />
-						<Route path="/chat/:id" element={<Chats />} />
-						<Route path="/approvals" element={<Approvals />} />
-						<Route path="/schedules" element={<SchedulesPage />} />
-						<Route path="/memory" element={<MemoryPage />} />
-						<Route path="/scripts" element={<ScriptsPage />} />
-						<Route path="/costs" element={<CostsPage />} />
-						<Route path="/connections" element={<ConnectionsPage />} />
-						<Route path="/settings" element={<SettingsPage />} />
-						<Route path="/more" element={<More />} />
-						<Route path="*" element={<Navigate to="/" replace />} />
-					</Routes>
-				</div>
-			</main>
+			</div>
 		</div>
 	);
 }

@@ -1,7 +1,6 @@
-import { ArrowDownIcon, ArrowUpIcon, SquareIcon, WrenchIcon } from "lucide-react";
-import { type FormEvent, type KeyboardEvent, useRef, useState } from "react";
+import { ArrowDownIcon, ArrowUpIcon, SquareIcon, WrenchIcon, XIcon } from "lucide-react";
+import { type FormEvent, type KeyboardEvent, type ReactNode, useRef, useState } from "react";
 import { toast } from "sonner";
-import { ApprovalCard } from "@/components/approval-card";
 import { Markdown } from "@/components/markdown";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
@@ -30,18 +29,30 @@ import { say } from "@/i18n/say";
 import { type MessageInfo, stopThread, useApprovals, useLive, useMessages, useSend } from "@/lib/data";
 import { aboutRequest, toolLabel, when } from "@/lib/text";
 
+/** Something else that has its place in a conversation, by its time. */
+export interface Entry {
+	key: string;
+	at: string;
+	node: ReactNode;
+}
 /** Steps without words are shown together, on one line that opens. */
-type Row = { kind: "message"; message: MessageInfo } | { kind: "steps"; id: number; tools: string[] };
-function rowsOf(messages: MessageInfo[]): Row[] {
+type Row =
+	| { kind: "message"; message: MessageInfo }
+	| { kind: "steps"; id: number; tools: string[] }
+	| { kind: "entry"; entry: Entry };
+/** What is older than the oldest message on the page comes first: nothing that waits is hidden behind older ones. */
+function rowsOf(messages: MessageInfo[], entries: Entry[]): Row[] {
 	const rows: Row[] = [];
+	const waiting = entries.toSorted((a, b) => a.at.localeCompare(b.at));
 	for (const m of messages) {
+		while (waiting[0] && waiting[0].at < m.at) rows.push({ kind: "entry", entry: waiting.shift()! });
 		if (m.text.trim() || m.failed) rows.push({ kind: "message", message: m });
 		if (m.tools.length === 0) continue;
 		const last = rows.at(-1);
 		if (last?.kind === "steps") last.tools.push(...m.tools);
 		else rows.push({ kind: "steps", id: m.id, tools: [...m.tools] });
 	}
-	return rows;
+	return [...rows, ...waiting.map((entry) => ({ kind: "entry" as const, entry }))];
 }
 
 function Steps({ tools }: { tools: string[] }) {
@@ -118,14 +129,14 @@ function Composer({
 	thread,
 	running,
 	request,
-	onSent,
+	onRequest,
 	placeholder = say().chat.write,
 	draft = "",
 }: {
-	thread: string | null;
+	thread: string;
 	running: boolean;
 	request?: number | undefined;
-	onSent?: ((thread: string) => void) | undefined;
+	onRequest?: ((request: number | undefined) => void) | undefined;
 	placeholder?: string | undefined;
 	draft?: string | undefined;
 }) {
@@ -141,10 +152,10 @@ function Composer({
 		send.mutate(
 			{ thread, text, key: attempt.current.key, request },
 			{
-				onSuccess: (id) => {
+				onSuccess: () => {
 					attempt.current = undefined;
 					setText("");
-					onSent?.(id);
+					onRequest?.(undefined);
 				},
 				onError: () => toast.error(words.notSent),
 			},
@@ -170,9 +181,16 @@ function Composer({
 					onKeyDown={onKeyDown}
 				/>
 				<InputGroupAddon align="block-end">
-					{request && <span className="text-xs">{words.about(request)}</span>}
+					{request && (
+						<span className="flex items-center gap-1 text-xs">
+							{words.about(request)}
+							<InputGroupButton size="icon-xs" aria-label={say().cancel} onClick={() => onRequest?.(undefined)}>
+								<XIcon />
+							</InputGroupButton>
+						</span>
+					)}
 					<span className="ms-auto flex gap-2">
-						{running && thread && (
+						{running && (
 							<InputGroupButton
 								size="icon-sm"
 								variant="outline"
@@ -201,18 +219,24 @@ function Composer({
 	);
 }
 
-/** One conversation. `thread` null: a new one, made with the first message. */
+/** One conversation, with what else belongs in it. */
 export function Chat({
 	thread,
 	request,
-	onSent,
+	onRequest,
+	entries = [],
+	last = [],
 	placeholder,
 	empty,
 	draft,
 }: {
-	thread: string | null;
+	thread: string;
+	/** The request that the next message is about. */
 	request?: number | undefined;
-	onSent?: (thread: string) => void;
+	onRequest?: (request: number | undefined) => void;
+	entries?: Entry[];
+	/** Always at the end, whatever its time. */
+	last?: Omit<Entry, "at">[];
 	placeholder?: string;
 	empty?: string;
 	/** Already written, for the owner to send. */
@@ -222,13 +246,16 @@ export function Chat({
 		useMessages(thread);
 	const words = say().chat;
 	const live = useLive(thread);
-	const approvals = (useApprovals().data ?? []).filter((a) => a.thread === thread);
-	const working = running || (queued.length > 0 && approvals.length === 0);
-	const rows = rowsOf(messages);
+	const asks = useApprovals().data?.some((a) => a.thread === thread) ?? false;
+	const working = running || (queued.length > 0 && !asks);
+	const rows = rowsOf(messages, entries);
+	// The page scrolls to anchors it has not been to. An older message as one would pull the page back up to it.
+	const opened = useRef<number>(undefined);
+	if (!isPending) opened.current ??= messages.at(-1)?.id ?? 0;
 	return (
 		<div className="mx-auto flex size-full min-h-0 max-w-3xl flex-col px-4">
 			<div className="min-h-0 flex-1">
-				{thread && isPending ? (
+				{isPending ? (
 					<div className="flex flex-col gap-4 py-6">
 						<Skeleton className="h-10 w-2/3 self-end" />
 						<Skeleton className="h-24 w-full" />
@@ -240,7 +267,7 @@ export function Chat({
 							{say().retry}
 						</Button>
 					</div>
-				) : rows.length + queued.length + approvals.length === 0 && !live ? (
+				) : rows.length + queued.length + last.length === 0 && !live ? (
 					<p className="flex h-full items-center justify-center text-center text-sm text-muted-foreground">
 						{empty ?? words.empty}
 					</p>
@@ -261,11 +288,15 @@ export function Chat({
 											<MessageScrollerItem key={`s${row.id}`} messageId={`s${row.id}`}>
 												<Steps tools={row.tools} />
 											</MessageScrollerItem>
+										) : row.kind === "entry" ? (
+											<MessageScrollerItem key={row.entry.key} messageId={row.entry.key}>
+												{row.entry.node}
+											</MessageScrollerItem>
 										) : (
 											<MessageScrollerItem
 												key={row.message.id}
 												messageId={String(row.message.id)}
-												scrollAnchor={row.message.role === "user"}
+												scrollAnchor={row.message.role === "user" && row.message.id > (opened.current ?? 0)}
 											>
 												<Said message={row.message} />
 											</MessageScrollerItem>
@@ -293,9 +324,9 @@ export function Chat({
 											)}
 										</MessageScrollerItem>
 									)}
-									{approvals.map((a) => (
-										<MessageScrollerItem key={a.id} messageId={a.id}>
-											<ApprovalCard approval={a} />
+									{last.map(({ key, node }) => (
+										<MessageScrollerItem key={key} messageId={key}>
+											{node}
 										</MessageScrollerItem>
 									))}
 								</MessageScrollerContent>
@@ -312,7 +343,7 @@ export function Chat({
 				thread={thread}
 				running={working}
 				request={request}
-				onSent={onSent}
+				onRequest={onRequest}
 				placeholder={placeholder}
 				draft={draft}
 			/>

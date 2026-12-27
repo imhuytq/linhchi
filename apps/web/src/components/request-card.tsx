@@ -1,5 +1,5 @@
 import { ExternalLinkIcon, FlameIcon, MessageSquareIcon } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -7,7 +7,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { say } from "@/i18n/say";
 import { type DraftInfo, type RequestInfo, useChoices, usePress, useSendDraft } from "@/lib/data";
 import { ago, plain } from "@/lib/text";
-import { cn } from "@/lib/utils";
 
 const tell = (said: string) => said && toast(said);
 const failed = () => toast.error(say().failed);
@@ -53,12 +52,13 @@ function Draft({ draft }: { draft: DraftInfo }) {
 
 export function RequestCard({
 	request: r,
-	selected,
-	onSelect,
+	from,
+	onAsk,
 }: {
 	request: RequestInfo;
-	selected?: boolean;
-	onSelect?: () => void;
+	/** The channel it is in, when that is not the one on the screen. */
+	from?: ReactNode;
+	onAsk: () => void;
 }) {
 	const words = say().request;
 	const press = usePress();
@@ -72,12 +72,10 @@ export function RequestCard({
 	];
 	const buttons = moving ? (choices.data ?? []) : r.buttons;
 	return (
-		<article
-			className={cn("flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-4 text-sm", selected && "border-ring")}
-		>
+		<article className="flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-4 text-sm">
 			<header className="flex flex-col gap-1">
 				<div className="flex items-center gap-2 text-xs text-muted-foreground">
-					<Badge variant="secondary">{words.kinds[r.kind]}</Badge>
+					{from}
 					{r.urgent && (
 						<Badge variant="destructive">
 							<FlameIcon /> {words.urgent}
@@ -87,15 +85,7 @@ export function RequestCard({
 						R{r.id} · {ago(r.at)}
 					</span>
 				</div>
-				<h3 className="outside font-medium">
-					{onSelect ? (
-						<button type="button" className="cursor-pointer text-start hover:underline" onClick={onSelect}>
-							{r.summary}
-						</button>
-					) : (
-						r.summary
-					)}
-				</h3>
+				<h3 className="outside font-medium">{r.summary}</h3>
 				<p className="outside text-xs text-muted-foreground">
 					{r.from} · {r.place}
 				</p>
@@ -135,7 +125,7 @@ export function RequestCard({
 				<Draft key={draft.id} draft={draft} />
 			))}
 			<footer className="flex flex-wrap gap-2">
-				{(moving || r.topic === null) && <p className="w-full">{words.whichTopic}</p>}
+				{(moving || r.unsure) && <p className="w-full">{words.whichTopic}</p>}
 				{buttons.map((b) => (
 					<Button
 						key={b.data}
@@ -151,13 +141,11 @@ export function RequestCard({
 						</span>
 					</Button>
 				))}
-				{r.topic !== null && (
-					<Button size="sm" variant="ghost" disabled={press.isPending} onClick={() => setMoving(!moving)}>
-						{moving ? words.back : words.move}
-					</Button>
-				)}
-				{onSelect && !moving && (
-					<Button size="sm" variant="ghost" className="ms-auto" onClick={onSelect}>
+				<Button size="sm" variant="ghost" disabled={press.isPending} onClick={() => setMoving(!moving)}>
+					{moving ? words.back : words.move}
+				</Button>
+				{!moving && (
+					<Button size="sm" variant="ghost" className="ms-auto" onClick={onAsk}>
 						<MessageSquareIcon /> {words.ask}
 					</Button>
 				)}

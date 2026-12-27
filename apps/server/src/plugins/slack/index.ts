@@ -12,7 +12,7 @@ export default definePlugin({
 	title: "Slack",
 	about: {
 		en: "Reads your conversations, files requests into your channels and reminds you; writes only after you approve",
-		vi: "Đọc các cuộc trò chuyện, xếp việc vào topic và nhắc; chỉ gửi tin khi được duyệt",
+		vi: "Đọc các cuộc trò chuyện, xếp việc vào kênh và nhắc; chỉ gửi tin khi được duyệt",
 	},
 	help: {
 		en: "Create an app at https://api.slack.com/apps and install it in your workspace. The user token is under OAuth & Permissions. For news without delay, turn on Socket Mode, subscribe to message events on behalf of users, and create an app-level token with connections:write.",

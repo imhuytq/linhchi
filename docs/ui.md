@@ -57,7 +57,8 @@ in `said`.
 |---|---|
 | Conversations | `GET /threads`, `POST /threads`, `GET /threads/:id/messages`, `POST /threads/:id/messages` (`text`, and `key`, a UUID made by you, so sending again does no harm), `POST /threads/:id/stop` |
 | Approvals | `GET /approvals`, `GET /approvals/:id/diff`, `POST /approvals/:id` (`approve`) |
-| Requests | `GET /desk`, `GET /topics/:id`, `GET /requests/:id/choices`, `POST /desk/press` (`data` of a button), `POST /drafts/:id/send` (`text`) |
+| Channels (`topic` in the code) | `GET /topics`, `GET /topics/:id/recent` (0: the main conversation), `POST /topics` (`title`, `about`), `POST /topics/:id` (`title`, `about`, `closed`), `POST /threads/:id/seen` |
+| Requests | `GET /desk`, `GET /requests/:id/choices`, `POST /desk/press` (`data` of a button), `POST /drafts/:id/send` (`text`) |
 | Schedules, memory, scripts, skills | `GET /schedules`, `/memory`, `/scripts`, `/skills` |
 | Accounts, profile, costs | `GET /accounts`, `/plugins`, `/profile`, `/costs?days=30` |
 | What changed | `GET /events` (SSE): the text being written, and which part to fetch again |

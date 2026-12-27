@@ -2,18 +2,24 @@
 
 A personal assistant for one person. Talk to it on the web, in Telegram, in a terminal or in an interface of your own. It reads your mail, calendar, files, Slack, GitHub, Linear and Notion, reminds you, works on a schedule and runs scripts. Whatever goes out waits for your approval.
 
-Everyone installs their own copy, with their own Anthropic key, accounts and database. **Every service is a plugin that you add if you want it, with as many accounts as you like.** Without any, it still works on the web. The assistant's name, the language (English or Vietnamese), time zone and working hours are in a profile, not in the code. Bản tiếng Việt, kèm cách hoạt động chi tiết: [README.vi.md](README.vi.md).
+Everyone installs their own copy, with their own Anthropic key, accounts and database. **Every service is a plugin that you add if you want it, with as many accounts as you like.** Without any, it still works on the web. The assistant's name, the language (English or Vietnamese), time zone and the hours in which it may disturb you are in a profile, not in the code. Bản tiếng Việt, kèm cách hoạt động chi tiết: [README.vi.md](README.vi.md).
 
 ## Set up
 
 You need Node 24. Clone the repository, and in its folder:
 
 1. `npm ci`
-2. `npm run setup` asks for names, time zone, working hours and your Anthropic key. Keys go to `secrets/`, which git ignores, and are not shown while you type. It also makes `secrets/api-token`, the key for the web page, and adds four sample schedules, all off.
+2. `npm run setup` asks for names, time zone, hours and your Anthropic key. Keys go to `secrets/`, which git ignores, and are not shown while you type. It also makes `secrets/api-token`, the key for the web page, and adds four sample schedules, all off.
 3. `npm run web` builds the web interface. Repeat it when `apps/web/` changes.
 4. `npm start`, open http://127.0.0.1:8787 and paste the key (on a Mac: `pbcopy < secrets/api-token`).
 
 Everything it remembers is in one SQLite file, `data/linhchi.db`, which it makes by itself. To keep a copy, stop the app and copy the folder `data`. Keep it on a disk of this computer, not on a network drive or in a synced folder. `LINHCHI_DATABASE` names another file.
+
+## Everything, and channels
+
+It starts with one conversation, **Everything**. Talk there about anything. All that waits for you is there too: requests, approvals and drafts.
+
+A **channel** keeps one matter in one place, with its own conversation and requests. Give it a name and one sentence on what belongs there, such as “someone asks me to review a pull request”. New messages are sorted into channels by that sentence, and what fits none stays in Everything. When something comes up three times and has no channel, the assistant suggests one; only you make it. What waits in a channel also shows in Everything, and an answer in one place settles both.
 
 ## Connect services
 
@@ -21,8 +27,8 @@ On the page **Connections**, choose a service and fill in its form, which says w
 
 | Service | What it does |
 |---|---|
-| Telegram | A private chat with your own bot, with a topic for each piece of work |
-| Slack | Reads your conversations, sorts what people ask of you into topics, reminds you, sends after approval |
+| Telegram | A private chat with your own bot, where each topic is a channel and the main chat is Everything |
+| Slack | Reads your conversations, sorts what people ask of you into channels, reminds you, sends after approval |
 | Google | Reads mail, calendar, Drive, Docs and Sheets |
 | GitHub | Reads code, issues and pull requests; comments and pushes after approval |
 | Notion, Linear | Read, and write after approval |
@@ -37,9 +43,9 @@ On the page **Connections**, choose a service and fill in its form, which says w
 - **A service that is not listed:** add its MCP server, or write a plugin: [docs/plugins.md](docs/plugins.md).
 - **How it should do a certain task:** add a skill, a folder with a `SKILL.md`: [docs/skills.md](docs/skills.md).
 - **Another interface:** it speaks AG-UI, so ready-made chat interfaces work with it: [docs/ui.md](docs/ui.md).
-- **Settings** on the web: language, names, time zone and hours. “What it should always know about you” is the place for whatever is special about you, such as which account is for work. `npm run setup` asks again, and `npm run setup -- profile.json` takes the answers from a file. After a change of language, topics, notes and schedules that exist keep their old words.
+- **Settings** on the web: language, names, time zone and hours. “What it should always know about you” is the place for whatever is special about you, such as which account is for work. `npm run setup` asks again, and `npm run setup -- profile.json` takes the answers from a file. After a change of language, channels, notes and schedules that exist keep their old words.
 
-In Telegram: `/new` starts over, `/stop` stops the work, `/notices` makes this topic the place for notices, `/close` closes a topic of work.
+In Telegram: `/new` starts over, `/stop` stops the work, `/close` closes the channel of this topic. A topic you make there becomes a channel.
 
 ## What is where
 
