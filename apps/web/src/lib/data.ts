@@ -13,6 +13,7 @@ import type {
 	ServerEvent,
 	SessionInfo,
 	SettingsInfo,
+	SkillsInfo,
 	ThreadList,
 	TopicDetail,
 } from "@linhchi/api";
@@ -87,6 +88,7 @@ const useManaged = <T>(name: string, path: string, everyMs?: number) =>
 export const useSchedules = () => useManaged<{ schedules: ScheduleInfo[] }>("schedules", "/schedules", 15_000);
 export const useMemory = () => useManaged<MemoryInfo>("memory", "/memory");
 export const useScripts = () => useManaged<{ scripts: ScriptInfo[] }>("scripts", "/scripts");
+export const useSkills = () => useManaged<SkillsInfo>("skills", "/skills");
 export const useScript = (name: string) => useManaged<{ code: string }>(`script ${name}`, `/scripts/${name}`);
 export const useSettings = () => useManaged<SettingsInfo>("settings", "/settings");
 export const useAccounts = () => useManaged<{ accounts: AccountInfo[] }>("accounts", "/accounts", 15_000);

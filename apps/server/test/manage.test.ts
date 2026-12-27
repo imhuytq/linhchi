@@ -20,6 +20,7 @@ import { Memory } from "../src/memory/memory.ts";
 import { definePlugin } from "../src/plugin.ts";
 import { DEFAULT, loadProfile, me, setProfile } from "../src/profile.ts";
 import { Schedules } from "../src/schedules/schedules.ts";
+import { Skills } from "../src/skills.ts";
 import { Spending } from "../src/spending.ts";
 import type { Store } from "../src/store.ts";
 import { database, setup } from "./helpers.ts";
@@ -71,6 +72,7 @@ function open(over: Partial<Managed> = {}) {
 		memory: new Memory(db),
 		habits: new DeskStore(db),
 		scripts: new Scripts(db),
+		skills: new Skills("/nowhere"),
 		spending: new Spending(db),
 		model: "M",
 		accounts,
@@ -90,7 +92,17 @@ function open(over: Partial<Managed> = {}) {
 
 test("nothing here opens without the key", async () => {
 	const { http } = open();
-	for (const path of ["/schedules", "/memory", "/scripts", "/settings", "/costs", "/profile", "/plugins", "/accounts"])
+	for (const path of [
+		"/schedules",
+		"/memory",
+		"/scripts",
+		"/skills",
+		"/settings",
+		"/costs",
+		"/profile",
+		"/plugins",
+		"/accounts",
+	])
 		assert.equal((await http.request(`/api${path}`)).status, 403, path);
 	const body = { method: "POST", headers: { "content-type": "application/json" }, body: "{}" };
 	for (const path of [

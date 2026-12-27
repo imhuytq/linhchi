@@ -225,6 +225,12 @@ export const vi = ({ assistant, self: em, owner: anh }: Names): ReturnType<typeo
 			removed: "Đã xoá script",
 			empty: `Chưa có script nào. Nhắn ${assistant} “viết script… để dùng lại” là có.`,
 		},
+		skills: {
+			title: "Skill",
+			note: "Hướng dẫn cho từng loại việc, theo định dạng SKILL.md phổ biến. Muốn thêm thì đặt một thư mục vào đây:",
+			empty: "Chưa cài skill nào.",
+			wrong: "Chưa dùng được",
+		},
 		settings: { model: (name) => `Model: ${name}` },
 		connections: {
 			note: `Những dịch vụ ${assistant} làm việc cùng. Mỗi dịch vụ nối được nhiều tài khoản, ví dụ một cho công ty và một của riêng ${anh}.`,

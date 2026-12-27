@@ -153,6 +153,13 @@ export interface ScriptInfo {
 	language: string;
 	at: string;
 }
+export interface SkillsInfo {
+	/** Where the server looks for them. */
+	folder: string;
+	skills: { name: string; description: string }[];
+	/** Folders that are no skill, and why. */
+	wrong: { name: string; why: string }[];
+}
 export interface SettingsInfo {
 	model: string;
 }

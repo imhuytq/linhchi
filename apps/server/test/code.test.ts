@@ -61,7 +61,7 @@ beforeEach(async () => {
 	} as unknown as CodeHost;
 	base = db.db;
 	pool = db.pool;
-	tools = [...scriptTools(new Scripts(db.db), box), ...codeTools(db.db, box, async () => host)];
+	tools = [...scriptTools(new Scripts(db.db), box, async () => {}), ...codeTools(db.db, box, async () => host)];
 	inBox = { code: 0, out: "" };
 });
 afterEach(() => drop());

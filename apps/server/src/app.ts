@@ -22,6 +22,7 @@ import { persona } from "./persona.ts";
 import type { ChannelPart } from "./plugin.ts";
 import { Probes } from "./schedules/probe.ts";
 import { Scheduler, Schedules, scheduleTool } from "./schedules/schedules.ts";
+import { putInBox, Skills, skillTool } from "./skills.ts";
 import { type Purpose, Spending } from "./spending.ts";
 import type { Store } from "./store.ts";
 
@@ -119,12 +120,14 @@ export async function createApp({ db, store, unlock }: Database, terminal?: Chan
 		notify,
 	});
 	const box = new Box();
+	const skills = new Skills(config.skillsPath);
 	const scripts = new Scripts(db);
-	const scriptsInBox = scriptTools(scripts, box);
+	const scriptsInBox = scriptTools(scripts, box, (name) => putInBox(skills, box, name));
 	const codeInBox = codeTools(db, box, (repo) => code.for(repo));
 	const catalog = () => [...accounts.tools(), ...scriptsInBox, ...(code.any ? codeInBox : [])];
 	const probes = new Probes({ schedules, catalog, ask: askFor("check"), notify });
 	const always = [searchTool(search, (item) => desk.link(item)), ...memory.tools(), scheduleTool(schedules, probes)];
+	const readSkill = skillTool(skills);
 	const deskTools = desk.tools();
 	const reads = () => accounts.having("inbox").length > 0;
 	const engine: Engine = new Engine({
@@ -132,8 +135,13 @@ export async function createApp({ db, store, unlock }: Database, terminal?: Chan
 		channel: channels,
 		model,
 		streamFn: (m, context, options) => models.streamSimple(m, context, { ...options, apiKey }),
-		persona: () => persona({ guides: accounts.guides(), requests: reads(), code: code.any }),
-		coreTools: () => (reads() ? [...always, ...deskTools] : always),
+		persona: () =>
+			persona({ guides: accounts.guides(), requests: reads(), code: code.any, skills: skills.list().skills }),
+		coreTools: () => [
+			...always,
+			...(reads() ? deskTools : []),
+			...(skills.list().skills.length > 0 ? [readSkill] : []),
+		],
 		catalog,
 		notes: () => memory.forConversation(),
 		spent: (purpose, answer) => spending.add(purpose, answer),
@@ -167,6 +175,7 @@ export async function createApp({ db, store, unlock }: Database, terminal?: Chan
 			memory,
 			habits: deskStore,
 			scripts,
+			skills,
 			spending,
 			accounts,
 			accountStore,

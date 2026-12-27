@@ -33,6 +33,7 @@ export async function boxed(work: () => Promise<ReturnType<typeof textResult>>) 
 
 const language = { type: "string", enum: Object.keys(LANGUAGES), description: "bash by default" };
 const seconds = { type: "integer", minimum: 1, maximum: LIMIT_S, description: "Time limit in seconds, 120 by default" };
+const skill = { type: "string", description: "Name of a skill whose files the script needs, in /work/skills/<name>" };
 const PLACE =
 	"The box is a Linux container of its own with bash, python3, node, git, jq and rg. It holds no passwords or tokens and cannot see the owner's computer. " +
 	"Only /work is kept between runs; code from get_code is in /work/repos/<owner>/<repo>. ";
@@ -76,9 +77,15 @@ export class Scripts {
 }
 
 /** Tools with which the assistant writes, keeps and runs scripts. */
-export function scriptTools(kept: Scripts, box: Pick<Box, "script">): CatalogTool[] {
+export function scriptTools(
+	kept: Scripts,
+	box: Pick<Box, "script">,
+	/** Puts the files of a skill into the box. */
+	putSkill: (name: string) => Promise<void>,
+): CatalogTool[] {
 	const run = (args: Record<string, unknown>, code: string, lang: Language, more: ScriptOptions) =>
 		boxed(async () => {
+			if (args.skill) await putSkill(String(args.skill));
 			const result = await box.script(lang, code, { seconds: Number(args.seconds ?? 120), ...more });
 			log("box.ran", { lang, code: result.code, online: !!more.hosts });
 			return report(result);
@@ -106,6 +113,7 @@ export function scriptTools(kept: Scripts, box: Pick<Box, "script">): CatalogToo
 					code: { type: "string", description: "The script itself" },
 					name: { type: "string", description: "Name of a saved script, instead of code" },
 					args: { type: "array", items: { type: "string" }, maxItems: 20, description: "Arguments for a saved script" },
+					skill,
 					language,
 					seconds,
 				},
@@ -139,6 +147,7 @@ export function scriptTools(kept: Scripts, box: Pick<Box, "script">): CatalogToo
 						items: { type: "string" },
 						description: "Domains it needs, such as registry.npmjs.org",
 					},
+					skill,
 					language,
 					seconds,
 				},

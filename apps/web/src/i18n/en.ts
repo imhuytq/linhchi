@@ -230,6 +230,12 @@ export const en = ({ assistant }: Names) => ({
 		removed: "Script deleted",
 		empty: `There are no scripts yet. Write “write a script… to use again” to ${assistant}.`,
 	},
+	skills: {
+		title: "Skills",
+		note: "Instructions for particular tasks, in the common SKILL.md format. Put a folder here to add one:",
+		empty: "No skills are installed.",
+		wrong: "Not usable",
+	},
 	settings: { model: (name: string) => `Model: ${name}` },
 	connections: {
 		note: `The services that ${assistant} works with. Each may have several accounts, such as one for work and one of your own.`,

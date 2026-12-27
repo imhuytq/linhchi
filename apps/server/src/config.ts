@@ -7,6 +7,9 @@ const root = resolve(import.meta.dirname, "../../..");
 /** Keys and sign-ins, in secrets/ of the repository unless told otherwise. Git ignores it. */
 export const secretsPath = process.env.LINHCHI_SECRETS ?? join(root, "secrets");
 
+/** Folders with a SKILL.md, each a skill. */
+export const skillsPath = process.env.LINHCHI_SKILLS ?? join(root, "skills");
+
 export const databaseUrl = process.env.DATABASE_URL ?? "postgres://postgres@127.0.0.1:55433/linhchi";
 export const modelId = process.env.LINHCHI_MODEL ?? "claude-sonnet-5-6";
 

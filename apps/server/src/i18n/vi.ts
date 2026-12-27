@@ -11,6 +11,7 @@ export function vi(calls: { self: string; owner: string }): Messages {
 		none: "không có",
 		tools: {
 			findTools: "Tìm công cụ",
+			skill: "Đọc skill",
 			searchMemory: "Tìm trong trí nhớ",
 			remember: "Ghi nhớ",
 			forget: "Xoá ghi chú",
@@ -45,6 +46,12 @@ export function vi(calls: { self: string; owner: string }): Messages {
 			tooManySteps: (steps) =>
 				`${Em} dừng lại sau ${steps} bước để tránh chạy quá đà. ${Anh} nhắn “tiếp tục” nếu muốn ${em} làm tiếp.`,
 			modelFailed: `${Em} chưa gọi được model nên việc này dừng giữa chừng. ${Anh} nhắn “tiếp tục” để ${em} thử lại.`,
+		},
+		skills: {
+			noFile: "Trong đó không có SKILL.md đọc được.",
+			noFront: "SKILL.md phải bắt đầu bằng name và description giữa hai dòng ---.",
+			name: "name trong SKILL.md phải trùng tên thư mục: chữ thường, số và dấu gạch nối đơn.",
+			description: "SKILL.md thiếu description, hoặc dài quá 1024 ký tự.",
 		},
 		agui: {
 			open: `Đang có việc chờ ${anh} duyệt ở đây. ${Anh} trả lời việc đó trước nhé.`,

@@ -7,6 +7,7 @@ import type {
 	ScheduleInfo,
 	ScriptInfo,
 	SettingsInfo,
+	SkillsInfo,
 } from "@linhchi/api";
 import { type Context, Hono } from "hono";
 import type { AccountRow, AccountStore, ToolChoice } from "../accounts/account-store.ts";
@@ -20,6 +21,7 @@ import { classify, MAX_LEN, type Memory } from "../memory/memory.ts";
 import { inWords, type Plugin } from "../plugin.ts";
 import { changeProfile, me, saveProfile } from "../profile.ts";
 import { isPast, planFrom, runsPerDay, type Schedule, type Schedules } from "../schedules/schedules.ts";
+import type { Skills } from "../skills.ts";
 import type { Spending } from "../spending.ts";
 import type { Store } from "../store.ts";
 import { line } from "../text.ts";
@@ -31,6 +33,7 @@ export interface Managed {
 	memory: Memory;
 	habits: DeskStore;
 	scripts: Scripts;
+	skills: Skills;
 	spending: Spending;
 	accounts: Accounts;
 	accountStore: AccountStore;
@@ -144,6 +147,11 @@ export function manageApi(m: Managed): Hono {
 			),
 		}),
 	);
+	/** Only to look at: a skill is a folder that the owner puts there. */
+	api.get("/skills", (c) => {
+		const { skills, wrong } = m.skills.list();
+		return c.json({ folder: m.skills.folder, skills, wrong } satisfies SkillsInfo);
+	});
 	api.get("/scripts/:name", async (c) => {
 		const script = await m.scripts.get(c.req.param("name"));
 		return script ? c.json({ code: script.code }) : missing(c);

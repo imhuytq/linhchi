@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { say } from "@/i18n/say";
-import { type ScriptInfo, useScript, useScripts } from "@/lib/data";
+import { type ScriptInfo, useScript, useScripts, useSkills } from "@/lib/data";
 import { when } from "@/lib/text";
 
 function ScriptForm({ script, code: old, onClose }: { script: ScriptInfo; code: string; onClose: () => void }) {
@@ -80,6 +80,36 @@ function Opened({ script }: { script: ScriptInfo }) {
 	);
 }
 
+function SkillList() {
+	const { data, isError, refetch } = useSkills();
+	if (isError) return <Problem retry={refetch} />;
+	if (!data) return null;
+	return (
+		<section className="mt-6 flex min-w-0 flex-col gap-3">
+			<h2 className="font-medium">{say().skills.title}</h2>
+			<p className="text-sm text-muted-foreground">
+				{say().skills.note} <code className="outside font-mono text-xs">{data.folder}</code>
+			</p>
+			{data.skills.map((s) => (
+				<article key={s.name} className="min-w-0 rounded-xl border bg-card p-4 text-sm">
+					<span className="outside block font-mono font-medium">{s.name}</span>
+					<span className="outside block text-muted-foreground">{s.description}</span>
+				</article>
+			))}
+			{data.wrong.map((s) => (
+				<article key={s.name} className="min-w-0 rounded-xl border bg-card p-4 text-sm">
+					<span className="flex items-start gap-3">
+						<span className="outside min-w-0 flex-1 font-mono font-medium">{s.name}</span>
+						<Badge variant="destructive">{say().skills.wrong}</Badge>
+					</span>
+					<span className="block text-muted-foreground">{s.why}</span>
+				</article>
+			))}
+			{data.skills.length + data.wrong.length === 0 && <Quiet>{say().skills.empty}</Quiet>}
+		</section>
+	);
+}
+
 export function ScriptsPage() {
 	const { data, isError, refetch } = useScripts();
 	const [open, setOpen] = useState<string>();
@@ -105,6 +135,7 @@ export function ScriptsPage() {
 				</article>
 			))}
 			{data?.scripts.length === 0 && <Quiet>{say().scripts.empty}</Quiet>}
+			<SkillList />
 		</Page>
 	);
 }

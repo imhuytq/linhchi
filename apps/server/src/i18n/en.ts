@@ -7,6 +7,7 @@ export const en = {
 	none: "none",
 	tools: {
 		findTools: "Finding tools",
+		skill: "Reading a skill",
 		searchMemory: "Searching memory",
 		remember: "Remembering",
 		forget: "Deleting a note",
@@ -41,6 +42,12 @@ export const en = {
 		tooManySteps: (steps: number) =>
 			`I stopped after ${steps} steps so as not to run on forever. Write “continue” if you want me to go on.`,
 		modelFailed: "I could not reach the model, so this stopped halfway. Write “continue” and I will try again.",
+	},
+	skills: {
+		noFile: "There is no SKILL.md in it that can be read.",
+		noFront: "SKILL.md must begin with name and description between two lines of ---.",
+		name: "name in SKILL.md must be the name of the folder: lower-case letters, digits and single hyphens.",
+		description: "description in SKILL.md is missing or longer than 1024 characters.",
 	},
 	agui: {
 		open: "Something here is waiting for your approval. Answer that first.",

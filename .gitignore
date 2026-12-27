@@ -7,3 +7,5 @@ secrets
 node_modules/
 dist/
 /plugins/
+# The skills of whoever runs this.
+/skills/*
