@@ -1,0 +1,50 @@
+{
+	"$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+	"files": {
+		"includes": [
+			"apps/*/src/**",
+			"apps/server/test/**",
+			"apps/server/box/**",
+			"apps/web/*.ts",
+			"packages/*/src/**",
+			"**/*.json",
+			"!apps/web/src/components/ui",
+			"!apps/web/src/lib/highlighter.tsx",
+			"!apps/web/src/hooks/use-highlighted-code.ts",
+			"!package-lock.json",
+			"!**/dist",
+			"!secrets"
+		]
+	},
+	"formatter": {
+		"indentStyle": "tab",
+		"lineWidth": 120
+	},
+	"css": {
+		"parser": {
+			"tailwindDirectives": true
+		}
+	},
+	"linter": {
+		"rules": {
+			"style": {
+				"noNonNullAssertion": "off"
+			}
+		}
+	},
+	"overrides": [
+		{
+			"includes": ["apps/server/test/**"],
+			"linter": {
+				"rules": {
+					"suspicious": {
+						"noExplicitAny": "off"
+					},
+					"complexity": {
+						"noCommaOperator": "off"
+					}
+				}
+			}
+		}
+	]
+}

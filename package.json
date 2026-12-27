@@ -1,0 +1,34 @@
+{
+	"name": "linhchi",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"engines": {
+		"node": ">=24"
+	},
+	"workspaces": [
+		"apps/*",
+		"packages/*"
+	],
+	"scripts": {
+		"db": "docker run -d --name linhchi-db --restart unless-stopped -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=linhchi -p 127.0.0.1:55433:5432 -v linhchi-db:/var/lib/postgresql/data postgres:17-alpine",
+		"setup": "node apps/server/src/cli/setup.ts",
+		"web": "npm run build -w apps/web",
+		"start": "node apps/server/src/main.ts",
+		"chat": "node apps/server/src/cli/chat.ts",
+		"connect": "node apps/server/src/cli/connect.ts",
+		"check": "node apps/server/src/cli/check.ts",
+		"schedule": "node apps/server/src/cli/schedule.ts",
+		"watch": "node apps/server/src/cli/watch.ts",
+		"slack": "node apps/server/src/cli/slack.ts",
+		"box": "docker build -t linhchi-box apps/server/box",
+		"test": "npm test -w apps/server",
+		"typecheck": "npm run typecheck --workspaces",
+		"lint": "biome ci --error-on-warnings",
+		"format": "biome check --write"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "2.6.12",
+		"typescript": "7.1.2"
+	}
+}

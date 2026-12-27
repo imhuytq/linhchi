@@ -1,0 +1,8 @@
+# Keys and sign-ins. No slash: it may be a link to a folder elsewhere.
+secrets
+.env*
+*.env
+*.key
+*.pem
+node_modules/
+dist/
