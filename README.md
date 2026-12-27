@@ -1,38 +1,42 @@
 # Linh Chi: a personal assistant you run yourself
 
-A personal assistant for one person. Talk to it on the web, in Telegram or in a terminal. It reads your mail, calendar, files, Slack, GitHub, Linear and Notion, reminds you, works on a schedule and runs scripts. Whatever goes out waits for your approval.
+A personal assistant for one person. Talk to it on the web, in Telegram, in a terminal or in an interface of your own. It reads your mail, calendar, files, Slack, GitHub, Linear and Notion, reminds you, works on a schedule and runs scripts. Whatever goes out waits for your approval.
 
-Everyone installs their own copy, with their own Anthropic key, bot, accounts and database. The assistant's name, the language (English or Vietnamese), time zone, working hours and accounts are in a profile, not in the code. Bản tiếng Việt, kèm cách hoạt động chi tiết: [README.vi.md](README.vi.md).
+Everyone installs their own copy, with their own Anthropic key, accounts and database. **Every service is a plugin that you add if you want it, with as many accounts as you like.** Without any, it still works on the web. The assistant's name, the language (English or Vietnamese), time zone and working hours are in a profile, not in the code. Bản tiếng Việt, kèm cách hoạt động chi tiết: [README.vi.md](README.vi.md).
 
 ## Set up
 
 You need Node 24 and Docker. Clone the repository, and in its folder:
 
 1. `npm ci`
-2. `npm run db` starts a Postgres of its own, open only at `127.0.0.1:55433`. It has no password, so other programs on this computer can read it.
-3. `npm run setup` asks for names, time zone, working hours and Google accounts, then for your Anthropic key and Telegram bot. Create the bot with @BotFather and turn on Threaded Mode. Keys go to `secrets/`, which git ignores, and are not shown while you type. It also makes `secrets/api-token`, the key for the web page, and adds four sample schedules, all off.
+2. `npm run db` starts a Postgres of its own, open only at `127.0.0.1:55433`. It has no password, so other programs on this computer can read it. To use another Postgres, set `DATABASE_URL`.
+3. `npm run setup` asks for names, time zone, working hours and your Anthropic key. Keys go to `secrets/`, which git ignores, and are not shown while you type. It also makes `secrets/api-token`, the key for the web page, and adds four sample schedules, all off.
 4. `npm run web` builds the web interface. Repeat it when `apps/web/` changes.
 5. `npm start`, open http://127.0.0.1:8787 and paste the key (on a Mac: `pbcopy < secrets/api-token`).
-6. Connect the services you use, then restart. `npm run check` tries all of them without reading data.
 
-| Service | Prepare | Connect |
-|---|---|---|
-| Notion | Nothing | `npm run connect -- notion` |
-| Linear | A personal API key in `secrets/linear-api-key` | By itself |
-| Google | A Google Cloud project with the APIs and MCP APIs of Gmail, Calendar, Drive, Docs and Sheets turned on. Create an OAuth client of type Desktop and save its JSON file as `secrets/google-oauth.json` | `npm run connect -- google-NAME` for each account of the profile. Read only |
-| GitHub | A GitHub App of your own with the callback `http://localhost:27890/callback`, “User-to-server token expiration” on, and access to Issues, Pull requests and Contents (write), Actions and Commit statuses (read). Install it on your repositories and save `{"client_id": "…", "client_secret": "…"}` as `secrets/github-app.json` | `npm run connect -- github` |
-| Slack | A Slack app of your own with the user scopes `search:read.public`, `search:read.private`, `search:read.im`, `search:read.mpim`, `search:read.users`, `channels:history`, `groups:history`, `im:history`, `mpim:history`, `channels:read`, `groups:read`, `im:read`, `mpim:read`, `users:read`, `chat:write`. Save the User OAuth Token in the file named in the profile, `secrets/slack-user-token` unless you change it | By itself. Turn on following Slack in Settings |
-| Ledger | Your own [ezBookkeeping](https://ezbookkeeping.mayswind.net) server, with its MCP key in `secrets/ezbookkeeping-mcp-token` | Give its addresses in Settings |
-| Google Cloud | Run the app on a virtual machine there, with `LINHCHI_VM=1` | Give the project in Settings |
+## Connect services
 
-To let it run scripts and change code, build the isolated box once: `npm run box`.
+On the page **Connections**, choose a service and fill in its form, which says where to get what it asks for. Changes apply at once. For a second account of a service, add it again with a short name, such as `work`.
 
-## Change it later
+| Service | What it does |
+|---|---|
+| Telegram | A private chat with your own bot, with a topic for each piece of work |
+| Slack | Reads your conversations, sorts what people ask of you into topics, reminds you, sends after approval |
+| Google | Reads mail, calendar, Drive, Docs and Sheets |
+| GitHub | Reads code, issues and pull requests; comments and pushes after approval |
+| Notion, Linear | Read, and write after approval |
+| MCP server | Any server that speaks [MCP](https://modelcontextprotocol.io), by its address. You decide what each tool may do |
+| ezBookkeeping | Your own ledger; bank notifications become transactions |
+| Google Cloud | Reads clusters, logs and metrics; only on a virtual machine there |
 
-- **Settings** on the web: language, names, time zone and hours apply at once; accounts need a restart. “What it should always know about you” is the place for whatever is special about you, such as which account is for work.
-- Or run `npm run setup` again; Enter keeps what is there, and keys that exist are never replaced.
-- Or `npm run setup -- profile.json` with the fields to change. They are listed as `Profile` in `apps/server/src/profile.ts`.
-- After a change of language, topics, notes and schedules that exist keep their old words.
+`npm run check` tries all accounts without reading data. To let the assistant run scripts and change code, build the isolated box once: `npm run box`.
+
+## Make it yours
+
+- **A service that is not listed:** add its MCP server, or write a plugin: [docs/plugins.md](docs/plugins.md).
+- **How it should do a certain task:** add a skill, a folder with a `SKILL.md`: [docs/skills.md](docs/skills.md).
+- **Another interface:** it speaks AG-UI, so ready-made chat interfaces work with it: [docs/ui.md](docs/ui.md).
+- **Settings** on the web: language, names, time zone and hours. “What it should always know about you” is the place for whatever is special about you, such as which account is for work. `npm run setup` asks again, and `npm run setup -- profile.json` takes the answers from a file. After a change of language, topics, notes and schedules that exist keep their old words.
 
 In Telegram: `/new` starts over, `/stop` stops the work, `/notices` makes this topic the place for notices, `/close` closes a topic of work.
 
@@ -40,8 +44,11 @@ In Telegram: `/new` starts over, `/stop` stops the work, `/notices` makes this t
 
 | Folder | What it is |
 |---|---|
-| `apps/server` | The assistant: conversations, services, schedules, memory, Telegram, HTTP |
+| `apps/server` | The assistant: conversations, plugins, schedules, memory, HTTP |
 | `apps/web` | The web interface |
-| `packages/api` | Types and the HTTP client that every interface shares |
+| `packages/api` | Types and the HTTP client that interfaces share |
+| `plugins`, `skills`, `secrets` | Yours; git ignores them |
+
+The tables are in `apps/server/src/schema.ts` ([Drizzle](https://orm.drizzle.team)). After a change there, `npm run db:generate -- --name=what-changed` writes the migration, and the app runs it when it starts.
 
 `npm test`, `npm run typecheck` and `npm run lint` check the code. The tests need the database of step 2 and use a fake model, Telegram and services.
