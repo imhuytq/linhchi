@@ -760,7 +760,7 @@ test("the web page shows the same requests, presses the same buttons and sends t
 	const { engine } = setup(store);
 	const token = "t".repeat(40);
 	const http = createHttp(
-		{ host: "127.0.0.1", port: 0, access: undefined, apiToken: token },
+		{ host: "127.0.0.1", port: 0, access: undefined, origins: [], apiToken: token },
 		{ engine, store, desk, noticeThread: () => engine.threadAt("notices") },
 	);
 	const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };

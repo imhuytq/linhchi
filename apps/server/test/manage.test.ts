@@ -77,7 +77,7 @@ function open(over: Partial<Managed> = {}) {
 		accountStore,
 		...over,
 	};
-	const config = { host: "", port: 0, access: undefined, apiToken: TOKEN };
+	const config = { host: "", port: 0, access: undefined, origins: [], apiToken: TOKEN };
 	const http = createHttp(config, { engine, store, noticeThread: async () => "t", managed });
 	const headers = { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" };
 	const get = async (path: string) => (await http.request(`/api${path}`, { headers })).json() as Promise<any>;

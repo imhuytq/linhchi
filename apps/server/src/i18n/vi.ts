@@ -46,6 +46,13 @@ export function vi(calls: { self: string; owner: string }): Messages {
 				`${Em} dừng lại sau ${steps} bước để tránh chạy quá đà. ${Anh} nhắn “tiếp tục” nếu muốn ${em} làm tiếp.`,
 			modelFailed: `${Em} chưa gọi được model nên việc này dừng giữa chừng. ${Anh} nhắn “tiếp tục” để ${em} thử lại.`,
 		},
+		agui: {
+			open: `Đang có việc chờ ${anh} duyệt ở đây. ${Anh} trả lời việc đó trước nhé.`,
+			unknown: "Không có yêu cầu duyệt này trong cuộc trò chuyện.",
+			payload: "Câu trả lời cho yêu cầu duyệt phải là đồng ý hoặc từ chối.",
+			expired: "Yêu cầu duyệt này đã hết hạn nên chưa có gì được làm.",
+			closed: "Yêu cầu duyệt này đã được trả lời khác trước đó.",
+		},
 		schedules: {
 			cronParts: "Cron phải có đúng 5 phần: phút giờ ngày tháng thứ.",
 			cronNever: "Cron này không bao giờ chạy.",

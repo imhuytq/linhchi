@@ -21,7 +21,7 @@ afterEach(() => drop());
 
 const SECRET = "b".repeat(40);
 const TOKEN = "t".repeat(40);
-const local: HttpConfig = { host: "127.0.0.1", port: 0, access: undefined, apiToken: TOKEN };
+const local: HttpConfig = { host: "127.0.0.1", port: 0, access: undefined, origins: [], apiToken: TOKEN };
 const bearer = { headers: { authorization: `Bearer ${TOKEN}` } };
 /** An account that takes bank notifications. */
 const accounts = {

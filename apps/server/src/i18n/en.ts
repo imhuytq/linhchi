@@ -42,6 +42,13 @@ export const en = {
 			`I stopped after ${steps} steps so as not to run on forever. Write “continue” if you want me to go on.`,
 		modelFailed: "I could not reach the model, so this stopped halfway. Write “continue” and I will try again.",
 	},
+	agui: {
+		open: "Something here is waiting for your approval. Answer that first.",
+		unknown: "There is no such approval in this conversation.",
+		payload: "The answer to an approval must be yes or no.",
+		expired: "This approval has expired, so nothing was done.",
+		closed: "This approval was already closed with another answer.",
+	},
 	schedules: {
 		cronParts: "A cron pattern has exactly 5 parts: minute hour day month weekday.",
 		cronNever: "This cron pattern never runs.",

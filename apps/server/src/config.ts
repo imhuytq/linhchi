@@ -35,6 +35,8 @@ export interface HttpConfig {
 	port: number;
 	/** Cloudflare Access: its team name, the audience tags of the two applications, and the owner's address. */
 	access: { team: string; audience: string; webhookAudience: string; email: string } | undefined;
+	/** Other websites that may use the API from a browser, such as a page of the owner's own. */
+	origins: string[];
 	/** Stands in for Access where there is none. */
 	apiToken: string | undefined;
 }
@@ -56,6 +58,7 @@ export function http(): HttpConfig {
 		host: process.env.HTTP_HOST ?? "127.0.0.1",
 		port: Number(process.env.HTTP_PORT ?? 8787),
 		access: team && audience && webhookAudience && email ? { team, audience, webhookAudience, email } : undefined,
+		origins: (process.env.HTTP_ORIGINS ?? "").split(",").flatMap((o) => o.trim().replace(/\/$/, "") || []),
 		apiToken: undefined,
 	};
 	if (config.access) return config;

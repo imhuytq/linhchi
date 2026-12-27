@@ -237,7 +237,8 @@ export interface ProfileInfo {
 /** Says what changed; the reader fetches it. Only text being written is carried along. */
 export type ServerEvent =
 	| { type: "message"; thread: string; id: number }
-	| { type: "live"; thread: string; text: string | null }
+	/** All that is written so far, or with `tool` what it is looking up; null when that is over. */
+	| { type: "live"; thread: string; text: string | null; tool?: boolean }
 	| { type: "run"; thread: string; running: boolean }
 	| { type: "approval"; thread: string; id: string }
 	| { type: "desk" }

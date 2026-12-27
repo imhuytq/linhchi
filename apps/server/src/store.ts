@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
-import { and, desc, eq, inArray, isNull, like, lt, not, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, like, lt, not, or, type SQL, sql } from "drizzle-orm";
 import type { Db } from "./db.ts";
 import { approvals, cleanJson, inbox, messages, nul, settings, threads } from "./schema.ts";
 import type { Origin } from "./tools.ts";
@@ -35,8 +35,19 @@ export interface Undelivered {
 	payload: AgentMessage;
 }
 
+/** A message with how it came in: the sender's own words and id, when there is a sender. */
+export interface Said {
+	id: number;
+	payload: AgentMessage;
+	origin: string | null;
+	at: Date;
+	text: string | null;
+	source_key: string | null;
+}
+
 /** Messages that began a piece of work, as opposed to answers and texts of the app. */
 const received = or(inArray(messages.origin, ["owner", "schedule"]), like(messages.origin, "event:%"));
+const notSummary = or(isNull(messages.origin), not(eq(messages.origin, "summary")));
 const isQueued = eq(inbox.state, "queued");
 
 export class Store {
@@ -57,6 +68,20 @@ export class Store {
 		const id = randomUUID();
 		await this.db.insert(threads).values({ id, title });
 		return id;
+	}
+
+	/** The conversation with this id, which an app of the owner chose; created on first use. */
+	async openThread(id: string): Promise<void> {
+		await this.db.insert(threads).values({ id }).onConflictDoNothing();
+	}
+
+	/** Which of these messages were received before. */
+	async received(sourceKeys: string[]): Promise<Set<string>> {
+		const rows = await this.db
+			.select({ key: inbox.source_key })
+			.from(inbox)
+			.where(inArray(inbox.source_key, sourceKeys));
+		return new Set(rows.map((r) => r.key));
 	}
 
 	/** False when this message was already received. */
@@ -246,13 +271,13 @@ export class Store {
 	}
 
 	/** Records the tool result and closes the approval together, so a call never gets two results. */
-	async settle(approval: Approval, state: ApprovalState, result: ToolResultMessage): Promise<void> {
-		await this.db.transaction(async (tx) => {
+	async settle(approval: Approval, state: ApprovalState, result: ToolResultMessage): Promise<number | undefined> {
+		return this.db.transaction(async (tx) => {
 			const { rowCount } = await tx
 				.update(approvals)
 				.set({ state, settled: true, decided_at: sql`coalesce(${approvals.decided_at}, now())` })
 				.where(and(eq(approvals.id, approval.id), not(approvals.settled)));
-			if (rowCount === 1) await this.#insert(tx, approval.thread_id, result);
+			return rowCount === 1 ? this.#insert(tx, approval.thread_id, result) : undefined;
 		});
 	}
 
@@ -315,23 +340,31 @@ export class Store {
 		return rows.map(({ last_at, ...t }) => ({ ...t, lastAt: last_at === null ? null : new Date(last_at) }));
 	}
 
-	/** What was said, newest first, across compactions. Text is as it was received, without what was added for the model. */
-	async history(threadId: string, before: number, limit: number): Promise<HistoryItem[]> {
-		const rows = await this.db
+	#said(...where: (SQL | undefined)[]) {
+		return this.db
 			.select({
 				...{ id: messages.id, payload: messages.payload, origin: messages.origin, at: messages.created_at },
-				text: inbox.text,
+				...{ text: inbox.text, source_key: inbox.source_key },
 			})
 			.from(messages)
 			.leftJoin(inbox, eq(inbox.id, messages.inbox_id))
-			.where(
-				and(
-					eq(messages.thread_id, threadId),
-					lt(messages.id, before),
-					sql`${messages.payload}->>'role' in ('user', 'assistant')`,
-					or(isNull(messages.origin), not(eq(messages.origin, "summary"))),
-				),
-			)
+			.where(and(...where));
+	}
+
+	async said(messageId: number): Promise<Said | undefined> {
+		return (await this.#said(eq(messages.id, messageId)))[0];
+	}
+
+	/** The latest of a conversation, oldest first, with tool results. */
+	async transcript(threadId: string, limit: number): Promise<Said[]> {
+		const rows = await this.#said(eq(messages.thread_id, threadId), notSummary).orderBy(desc(messages.id)).limit(limit);
+		return rows.reverse();
+	}
+
+	/** What was said, newest first, across compactions. Text is as it was received, without what was added for the model. */
+	async history(threadId: string, before: number, limit: number): Promise<HistoryItem[]> {
+		const spoken = sql`${messages.payload}->>'role' in ('user', 'assistant')`;
+		const rows = await this.#said(eq(messages.thread_id, threadId), lt(messages.id, before), spoken, notSummary)
 			.orderBy(desc(messages.id))
 			.limit(limit);
 		return rows.map(({ id, payload, origin, at, text }) => {
@@ -350,11 +383,11 @@ export class Store {
 		});
 	}
 
-	pendingApprovals(): Promise<Approval[]> {
+	pendingApprovals(threadId?: string): Promise<Approval[]> {
 		return this.db
 			.select()
 			.from(approvals)
-			.where(eq(approvals.state, "pending"))
+			.where(and(eq(approvals.state, "pending"), threadId ? eq(approvals.thread_id, threadId) : undefined))
 			.orderBy(approvals.created_at, approvals.id);
 	}
 

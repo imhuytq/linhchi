@@ -19,7 +19,6 @@ import {
 } from "@earendil-works/pi-ai";
 import { say } from "../i18n/say.ts";
 import { log } from "../log.ts";
-import type { Live } from "../plugin.ts";
 import type { Purpose } from "../spending.ts";
 import type { InboxItem, Store } from "../store.ts";
 import {
@@ -32,7 +31,7 @@ import {
 	type ToolSource,
 } from "../tools.ts";
 import type { Approvals } from "./approvals.ts";
-import type { Outbox } from "./outbox.ts";
+import type { Outbox, Progress } from "./outbox.ts";
 import { failed, messageText, notesIn, received } from "./transcript.ts";
 
 export interface RunOptions {
@@ -105,7 +104,7 @@ export class Run {
 	#last: AssistantMessage | undefined;
 	#home: string | null | undefined;
 	#shownNotes: string | undefined;
-	#live!: Live;
+	#live!: Progress;
 
 	constructor(options: RunOptions, store: Store, outbox: Outbox, approvals: Approvals, input: RunInput) {
 		this.#o = options;
@@ -253,10 +252,10 @@ export class Run {
 	async #onEvent(event: LoopEvent): Promise<void> {
 		if (event.type === "tool_execution_start") {
 			const tool = this.#tools().find((t) => t.name === event.toolName);
-			if (tool && tool.access !== "write") this.#live.update(`⏳ ${tool.label}`);
+			if (tool && tool.access !== "write") this.#live.tool(tool.label);
 		} else if (event.type === "message_update") {
 			const text = messageText(event.message);
-			if (text.trim()) this.#live.update(text);
+			if (text.trim()) this.#live.text(text);
 		} else if (event.type === "tool_execution_end") {
 			if (this.#gated.has(event.toolCallId)) return;
 			log("tool.done", { thread: this.#in.threadId, tool: event.toolName, ok: !event.isError, ms: event.durationMs });

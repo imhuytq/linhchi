@@ -26,6 +26,8 @@
 		"pg": "8.23.1"
 	},
 	"devDependencies": {
+		"@ag-ui/client": "1.0.8",
+		"@ag-ui/core": "1.0.8",
 		"@types/node": "26.6.12",
 		"@types/pg": "8.23.1",
 		"drizzle-kit": "0.31.11"

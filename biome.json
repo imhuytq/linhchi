@@ -12,6 +12,7 @@
 			"!apps/web/src/lib/highlighter.tsx",
 			"!apps/web/src/hooks/use-highlighted-code.ts",
 			"!package-lock.json",
+			"!apps/server/migrations",
 			"!**/dist",
 			"!secrets"
 		]

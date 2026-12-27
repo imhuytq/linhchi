@@ -4,6 +4,7 @@ import type { ApprovalInfo, DeskInfo, MessageList, ServerEvent, SessionInfo, Thr
 import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { getCookie, setCookie } from "hono/cookie";
+import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import { streamSSE } from "hono/streaming";
 import { createRemoteJWKSet, type JWTPayload, type JWTVerifyGetKey, jwtVerify } from "jose";
@@ -13,6 +14,7 @@ import type { HttpConfig } from "../config.ts";
 import { errorKind, log } from "../log.ts";
 import { me } from "../profile.ts";
 import type { Approval } from "../store.ts";
+import { agUi } from "./agui.ts";
 import { body } from "./body.ts";
 import { manageApi } from "./manage.ts";
 import { COOKIE, openSession, SESSION_SECONDS, same, validSession } from "./session.ts";
@@ -89,13 +91,16 @@ export function createHttp(
 	};
 	const owner: MiddlewareHandler = async (c, next) => {
 		if (!(await isOwner(c))) return c.json({ error: "forbidden" }, 403);
-		if (!fromHere(c)) return c.json({ error: "origin" }, 403);
+		if (!fromHere(c) && !config.origins.includes(c.req.header("origin")!)) return c.json({ error: "origin" }, 403);
 		// Another website cannot send this type without a CORS check, which it never passes.
 		if (c.req.method !== "GET" && !c.req.header("content-type")?.startsWith("application/json"))
 			return c.json({ error: "type" }, 415);
 		await next();
 	};
 	const api = new Hono();
+	// These pages send the key themselves. They get no answer to what a browser sends with the cookie.
+	if (config.origins.length > 0)
+		api.use(cors({ origin: config.origins, allowHeaders: ["authorization", "content-type"], maxAge: 600 }));
 	api.get("/session", async (c) => {
 		const signedIn = await isOwner(c);
 		const { language, assistant, owner: name, calls, timeZone } = me();
@@ -129,6 +134,8 @@ export function createHttp(
 			return c.json({ ok: true });
 		});
 	}
+	// Its clients send the whole conversation along each time.
+	api.post("/agent", owner, bodyLimit({ maxSize: 10_000_000 }), (c) => agUi(c, app));
 	api.use(owner, bodyLimit({ maxSize: 200_000 }));
 
 	/** What the owner calls the account that shows a conversation, as far as it is open. */

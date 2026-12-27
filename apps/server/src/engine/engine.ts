@@ -2,7 +2,7 @@ import type { Message } from "@earendil-works/pi-ai";
 import { say } from "../i18n/say.ts";
 import { errorKind, log } from "../log.ts";
 import type { Channel } from "../plugin.ts";
-import type { Store } from "../store.ts";
+import type { Approval, Store } from "../store.ts";
 import type { CatalogTool, Origin } from "../tools.ts";
 import { type ApprovalOptions, Approvals } from "./approvals.ts";
 import { compact } from "./compact.ts";
@@ -84,6 +84,11 @@ export class Engine {
 		const { outcome, wake } = await this.#approvals.decide(approvalId, approve);
 		if (wake) this.kick(wake);
 		return outcome;
+	}
+
+	/** Until when an answer to an approval card counts. */
+	expires(approval: Approval): Date {
+		return this.#approvals.expires(approval);
 	}
 
 	/** Aborts the current run and drops everything queued or awaiting approval in the thread. */

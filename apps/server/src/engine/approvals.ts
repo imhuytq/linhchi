@@ -47,6 +47,15 @@ export class Approvals {
 		return (this.#o.now?.() ?? new Date()).getTime() - since.getTime();
 	}
 
+	#patience({ kind }: Approval): number {
+		return kind === "confirm" ? (this.#o.confirmMs ?? 240_000) : (this.#o.approvalTtlMs ?? 24 * 3600_000);
+	}
+
+	/** Until when an answer counts. */
+	expires(a: Approval): Date {
+		return new Date(a.created_at.getTime() + this.#patience(a));
+	}
+
 	/** Records the owner's answer. `wake` is the thread that can now go on. */
 	async decide(approvalId: string, approve: boolean): Promise<{ outcome: "ok" | "expired" | "closed"; wake?: string }> {
 		const approval = await this.#store.approval(approvalId);
@@ -56,7 +65,7 @@ export class Approvals {
 			waiter?.answer(approve ? "approved" : "denied");
 			return { outcome: waiter ? "ok" : "closed" };
 		}
-		const expired = this.#age(approval.created_at) > (this.#o.approvalTtlMs ?? 24 * 3600_000);
+		const expired = this.#age(approval.created_at) > this.#patience(approval);
 		const answer = approve ? "approved" : "denied";
 		const moved = await this.#store.transition(approvalId, "pending", expired ? "cancelled" : answer);
 		if (!moved) return { outcome: "closed" };
@@ -92,7 +101,7 @@ export class Approvals {
 			preview: question,
 		});
 		this.#outbox.approvalChanged(approval);
-		const timeout = AbortSignal.any([signal, AbortSignal.timeout(this.#o.confirmMs ?? 240_000)]);
+		const timeout = AbortSignal.any([signal, AbortSignal.timeout(this.#patience(approval))]);
 		const answered = new Promise<ConfirmState>((answer) => {
 			this.#waiters.set(approval.id, { threadId, answer });
 			if (timeout.aborted) answer("cancelled");
@@ -169,7 +178,7 @@ export class Approvals {
 	}
 
 	async #settle(a: Approval, state: Approval["state"], result: ToolResultMessage, outcome: string): Promise<void> {
-		await this.#store.settle(a, state, result);
+		await this.#outbox.settle(a, state, result);
 		await this.#outbox.closeCard(a, outcome);
 	}
 

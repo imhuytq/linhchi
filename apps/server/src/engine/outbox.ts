@@ -1,12 +1,20 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import type { ToolResultMessage } from "@earendil-works/pi-ai";
 import type { ServerEvent } from "@linhchi/api";
 import { errorKind, log } from "../log.ts";
-import type { Channel, Live } from "../plugin.ts";
+import type { Channel } from "../plugin.ts";
 import type { Approval, Store } from "../store.ts";
 import { messageText } from "./transcript.ts";
 
 /** Something changed in a conversation. Carries no content except the text being written; readers fetch the rest. */
 export type EngineEvent = Extract<ServerEvent, { thread: string }>;
+
+/** Shows what a run is doing until end(). */
+export interface Progress {
+	text(text: string): void;
+	tool(label: string): void;
+	end(): Promise<void>;
+}
 
 /**
  * Everything others see of a conversation: answers and cards at its home, and events for whoever follows along.
@@ -80,18 +88,26 @@ export class Outbox {
 		}
 	}
 
-	live(threadId: string, home: string | null | undefined): Live {
+	live(threadId: string, home: string | null | undefined): Progress {
 		const preview = home ? this.#channel.live(home) : undefined;
+		const update = (text: string, tool: boolean) => {
+			preview?.update(text);
+			this.#emit({ type: "live", thread: threadId, text, tool });
+		};
 		return {
-			update: (text) => {
-				preview?.update(text);
-				this.#emit({ type: "live", thread: threadId, text });
-			},
+			text: (text) => update(text, false),
+			tool: (label) => update(`⏳ ${label}`, true),
 			end: async () => {
 				await preview?.end();
 				this.#emit({ type: "live", thread: threadId, text: null });
 			},
 		};
+	}
+
+	/** Records the result of a call that waited for approval; closes the approval with it. */
+	async settle(a: Approval, state: Approval["state"], result: ToolResultMessage): Promise<void> {
+		const id = await this.#store.settle(a, state, result);
+		if (id !== undefined) this.#emit({ type: "message", thread: a.thread_id, id });
 	}
 
 	running(threadId: string, running: boolean): void {
