@@ -10,12 +10,14 @@ import { Channels } from "../src/accounts/channels.ts";
 import { CodeHosts } from "../src/accounts/code-hosts.ts";
 import { Following, follow } from "../src/accounts/following.ts";
 import { Vault } from "../src/accounts/vault.ts";
+import type { Connection } from "../src/db.ts";
 import { SINCE } from "../src/desk/intake.ts";
 import { type CodeHost, definePlugin, type Heard, type Parts, SignInRequired, type Watch } from "../src/plugin.ts";
 import type { Store } from "../src/store.ts";
 import { database, tool, until } from "./helpers.ts";
 
 let store: Store;
+let db: Connection;
 let pool: pg.Pool;
 let drop: () => Promise<void>;
 let secrets: string;
@@ -41,9 +43,9 @@ const plugin = definePlugin({
 const make = () =>
 	new Accounts({ store: rows, vault: new Vault(secrets), plugins: [plugin], assistant: () => undefined as never });
 beforeEach(async () => {
-	({ store, pool, drop } = await database());
+	({ db, store, pool, drop } = await database());
 	secrets = mkdtempSync(join(tmpdir(), "accounts-"));
-	rows = new AccountStore(pool);
+	rows = new AccountStore(db);
 	opening = {};
 	opened = [];
 	accounts = make();

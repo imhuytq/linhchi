@@ -12,7 +12,7 @@ import { follow } from "../accounts/following.ts";
 import { optionalSecret, secretPath } from "../config.ts";
 import { say } from "../i18n/say.ts";
 import { errorKind } from "../log.ts";
-import { openAccounts, openPool } from "../open.ts";
+import { openAccounts, openStore } from "../open.ts";
 import { changeProfile, DEFAULT, loadProfile, me, type Profile, saveProfile, setProfile } from "../profile.ts";
 import { Schedules } from "../schedules/schedules.ts";
 
@@ -120,7 +120,7 @@ async function interview(base: Profile): Promise<Profile> {
 	return draft;
 }
 
-const { pool, store } = await openPool();
+const { db, store, close } = await openStore();
 const base = (await loadProfile(store)) ? me() : DEFAULT;
 const file = process.argv[2];
 const answers = file ? readAnswers(file) : {};
@@ -128,13 +128,13 @@ await saveProfile(store, file ? profileFrom(answers, base) : await interview(bas
 
 const words = say().setup;
 console.log(words.saved(me().owner));
-const schedules = new Schedules(pool);
+const schedules = new Schedules(db);
 if (await schedules.seed()) console.log(words.seeded);
 else await schedules.replan();
 if (!optionalSecret("api-token")) keep("api-token", randomBytes(32).toString("hex"));
 
 if (Array.isArray(answers.accounts)) {
-	const { accounts, accountStore } = await openAccounts(pool);
+	const { accounts, accountStore } = await openAccounts(db);
 	for (const a of answers.accounts) {
 		const id = a.name ? `${a.plugin}-${a.name}` : String(a.plugin);
 		try {
@@ -152,4 +152,4 @@ const steps = [words.web, words.start, words.connections, words.restart];
 if (!optionalSecret("anthropic-api-key")) steps.unshift(words.later("anthropic-api-key"));
 console.log(`\n${words.next}`);
 for (const step of steps) console.log(`- ${step}`);
-await pool.end();
+await close();

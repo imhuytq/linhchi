@@ -21,6 +21,7 @@
 		"schedule": "node apps/server/src/cli/schedule.ts",
 		"watch": "node apps/server/src/cli/watch.ts",
 		"requests": "node apps/server/src/cli/requests.ts",
+		"db:generate": "npm run db:generate -w apps/server",
 		"box": "docker build -t linhchi-box apps/server/box",
 		"test": "npm test -w apps/server",
 		"typecheck": "npm run typecheck --workspaces",

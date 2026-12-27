@@ -1,9 +1,10 @@
-import type pg from "pg";
-import { tx } from "../db.ts";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import type { Db } from "../db.ts";
 import { en } from "../i18n/en.ts";
 import { say } from "../i18n/say.ts";
 import { vi } from "../i18n/vi.ts";
 import { errorKind, log } from "../log.ts";
+import { notes } from "../schema.ts";
 import { type CatalogTool, textResult } from "../tools.ts";
 
 // Rules carried over from integrations/memory_guard.py. They reduce, not eliminate, the chance of storing secrets.
@@ -68,41 +69,38 @@ export function classify(input: string): { category: Category; label: string; co
 	return { ...match, content };
 }
 
-interface Note {
-	id: number;
-	content: string;
-	created_at: Date;
-}
+type Note = Pick<typeof notes.$inferSelect, "id" | "content" | "created_at">;
 /** Put next to a message. More than this is left to search. */
 const MAX_SHOWN = 4000;
 
 /** Lasting facts about the owner and their work, one line each. */
 export class Memory {
-	readonly #pool: pg.Pool;
-	constructor(pool: pg.Pool) {
-		this.#pool = pool;
+	readonly #db: Db;
+	constructor(db: Db) {
+		this.#db = db;
 	}
 
 	/** What is true now, the latest first. */
-	async notes(): Promise<Note[]> {
-		const { rows } = await this.#pool.query(
-			"select id, content, created_at from notes where replaced_at is null order by id desc",
-		);
-		return rows;
+	notes(): Promise<Note[]> {
+		return this.#db
+			.select({ id: notes.id, content: notes.content, created_at: notes.created_at })
+			.from(notes)
+			.where(isNull(notes.replaced_at))
+			.orderBy(desc(notes.id));
 	}
 
 	/** Every note while there are few, so that none is missed. A failure must not block the conversation. */
 	async forConversation(): Promise<string> {
 		try {
-			const notes = await this.notes();
+			const all = await this.notes();
 			const lines: string[] = [];
 			let length = 0;
-			for (const n of notes) {
+			for (const n of all) {
 				length += n.content.length + 10;
 				if (length > MAX_SHOWN) break;
 				lines.push(`[N${n.id}] ${n.content}`);
 			}
-			const left = notes.length - lines.length;
+			const left = all.length - lines.length;
 			return [...lines, ...(left > 0 ? [`(${left} older notes; find them with search_memory)`] : [])].join("\n");
 		} catch (error) {
 			log("memory.failed", { error: errorKind(error) });
@@ -115,40 +113,42 @@ export class Memory {
 	 * the note it replaces.
 	 */
 	async add(content: string, aliases?: string, replaces?: number): Promise<number | undefined> {
-		return tx(this.#pool, async (db) => {
-			const { rows: same } = await db.query("select id from notes where content = $1 and replaced_at is null", [
-				content,
-			]);
-			let id: number | undefined = same[0]?.id;
-			if (id !== undefined && (replaces === undefined || replaces === id)) return id;
+		return this.#db.transaction(async (tx) => {
+			const inUse = isNull(notes.replaced_at);
+			const [same] = await tx
+				.select({ id: notes.id })
+				.from(notes)
+				.where(and(eq(notes.content, content), inUse));
+			if (same && (replaces === undefined || replaces === same.id)) return same.id;
 			let known = "";
 			if (replaces !== undefined) {
-				const { rows: old } = await db.query(
-					"select aliases from notes where id = $1 and replaced_at is null for update",
-					[replaces],
-				);
-				if (!old[0]) return undefined;
-				known = old[0].aliases;
+				const [old] = await tx
+					.select({ aliases: notes.aliases })
+					.from(notes)
+					.where(and(eq(notes.id, replaces), inUse))
+					.for("update");
+				if (!old) return undefined;
+				known = old.aliases;
 			}
-			if (id === undefined) {
-				const { rows } = await db.query("insert into notes (content, aliases) values ($1, $2) returning id", [
-					content,
-					aliases ?? known,
-				]);
-				id = rows[0].id as number;
-			}
+			const added = same
+				? []
+				: await tx
+						.insert(notes)
+						.values({ content, aliases: aliases ?? known })
+						.returning();
+			const { id } = same ?? added[0]!;
 			if (replaces !== undefined)
-				await db.query("update notes set replaced_by = $2, replaced_at = now() where id = $1", [replaces, id]);
+				await tx.update(notes).set({ replaced_by: id, replaced_at: sql`now()` }).where(eq(notes.id, replaces));
 			return id;
 		});
 	}
 
 	/** Gone for good, unlike a note that was replaced. */
 	async forget(id: number): Promise<string | undefined> {
-		return tx(this.#pool, async (db) => {
-			await db.query("update notes set replaced_by = null where replaced_by = $1", [id]);
-			const { rows } = await db.query("delete from notes where id = $1 returning content", [id]);
-			return rows[0]?.content;
+		return this.#db.transaction(async (tx) => {
+			await tx.update(notes).set({ replaced_by: null }).where(eq(notes.replaced_by, id));
+			const [gone] = await tx.delete(notes).where(eq(notes.id, id)).returning({ content: notes.content });
+			return gone?.content;
 		});
 	}
 

@@ -16,7 +16,7 @@ let said: string[];
 beforeEach(async () => {
 	const db = await database();
 	drop = db.drop;
-	schedules = new Schedules(db.pool);
+	schedules = new Schedules(db.db);
 	now = "PR 5: open";
 	[looked, asked, said] = [[], [], []];
 	answer = { tell: true, text: "PR 5 đã merge", done: false };

@@ -8,16 +8,18 @@
 	},
 	"scripts": {
 		"typecheck": "tsc",
+		"db:generate": "drizzle-kit generate",
 		"test": "node --import ./test/profile.ts --test --test-timeout=30000 --test-force-exit 'test/*.test.ts'"
 	},
 	"dependencies": {
-		"@linhchi/api": "0.1.0",
 		"@earendil-works/pi-agent-core": "1.12.0",
 		"@earendil-works/pi-ai": "1.12.0",
 		"@hono/node-server": "2.2.0",
+		"@linhchi/api": "0.1.0",
 		"@modelcontextprotocol/sdk": "1.32.3",
 		"@slack/socket-mode": "3.2.1",
 		"croner": "11.2.1",
+		"drizzle-orm": "0.45.4",
 		"grammy": "1.48.1",
 		"hono": "5.0.6",
 		"jose": "6.3.1",
@@ -25,6 +27,7 @@
 	},
 	"devDependencies": {
 		"@types/node": "26.6.12",
-		"@types/pg": "8.23.1"
+		"@types/pg": "8.23.1",
+		"drizzle-kit": "0.31.11"
 	}
 }

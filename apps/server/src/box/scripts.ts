@@ -1,6 +1,8 @@
-import type pg from "pg";
+import { eq, sql } from "drizzle-orm";
+import type { Db } from "../db.ts";
 import { say } from "../i18n/say.ts";
 import { log } from "../log.ts";
+import { scripts } from "../schema.ts";
 import { hideSecrets } from "../text.ts";
 import { type CatalogTool, Refusal, textResult } from "../tools.ts";
 import { type Box, type BoxRun, LANGUAGES, type Language, NoBox, type ScriptOptions } from "./box.ts";
@@ -35,27 +37,21 @@ const PLACE =
 	"The box is a Linux container of its own with bash, python3, node, git, jq and rg. It holds no passwords or tokens and cannot see the owner's computer. " +
 	"Only /work is kept between runs; code from get_code is in /work/repos/<owner>/<repo>. ";
 
-export interface Script {
-	name: string;
-	about: string;
-	language: Language;
-	code: string;
-	updated_at: Date;
-}
+export type Script = typeof scripts.$inferSelect;
 
 /** Scripts kept to be used again. */
 export class Scripts {
-	readonly #pool: pg.Pool;
-	constructor(pool: pg.Pool) {
-		this.#pool = pool;
+	readonly #db: Db;
+	constructor(db: Db) {
+		this.#db = db;
 	}
 
-	async all(): Promise<Script[]> {
-		return (await this.#pool.query("select * from scripts order by name")).rows;
+	all(): Promise<Script[]> {
+		return this.#db.select().from(scripts).orderBy(scripts.name);
 	}
 
 	async get(name: string): Promise<Script | undefined> {
-		return (await this.#pool.query("select * from scripts where name = $1", [name])).rows[0];
+		return (await this.#db.select().from(scripts).where(eq(scripts.name, name)))[0];
 	}
 
 	/** Adds it or replaces the one of that name. Returns why it cannot be kept, or undefined. */
@@ -66,21 +62,21 @@ export class Scripts {
 		if (typeof about !== "string" || !about.trim()) return words.about;
 		if (typeof code !== "string" || !code.trim()) return words.empty;
 		if (code.length > 50_000) return words.tooLong;
-		await this.#pool.query(
-			`insert into scripts (name, about, language, code) values ($1, $2, $3, $4)
-			 on conflict (name) do update set about = $2, language = $3, code = $4, updated_at = now()`,
-			[name, about.trim().slice(0, 300), lang, code],
-		);
+		const script = { about: about.trim().slice(0, 300), language: lang as Language, code };
+		await this.#db
+			.insert(scripts)
+			.values({ name, ...script })
+			.onConflictDoUpdate({ target: scripts.name, set: { ...script, updated_at: sql`now()` } });
 		return undefined;
 	}
 
 	async remove(name: string): Promise<boolean> {
-		return (await this.#pool.query("delete from scripts where name = $1", [name])).rowCount === 1;
+		return (await this.#db.delete(scripts).where(eq(scripts.name, name))).rowCount === 1;
 	}
 }
 
 /** Tools with which the assistant writes, keeps and runs scripts. */
-export function scriptTools(scripts: Scripts, box: Pick<Box, "script">): CatalogTool[] {
+export function scriptTools(kept: Scripts, box: Pick<Box, "script">): CatalogTool[] {
 	const run = (args: Record<string, unknown>, code: string, lang: Language, more: ScriptOptions) =>
 		boxed(async () => {
 			const result = await box.script(lang, code, { seconds: Number(args.seconds ?? 120), ...more });
@@ -118,9 +114,9 @@ export function scriptTools(scripts: Scripts, box: Pick<Box, "script">): Catalog
 			async execute(_id, args: Record<string, unknown>, signal) {
 				const more = signal ? { signal } : {};
 				if (typeof args.code === "string" && !args.name) return run(args, args.code, lang(args), more);
-				const kept = await scripts.get(String(args.name ?? ""));
-				if (!kept) return textResult("Needs code, or the name of a saved script.", true);
-				return run(args, kept.code, kept.language, { ...more, args: (args.args as string[]) ?? [] });
+				const script = await kept.get(String(args.name ?? ""));
+				if (!script) return textResult("Needs code, or the name of a saved script.", true);
+				return run(args, script.code, script.language, { ...more, args: (args.args as string[]) ?? [] });
 			},
 		},
 		{
@@ -190,20 +186,22 @@ export function scriptTools(scripts: Scripts, box: Pick<Box, "script">): Catalog
 			async execute(_id, args: Record<string, unknown>) {
 				const name = String(args.name ?? "");
 				if (args.action === "list") {
-					const all = await scripts.all();
+					const all = await kept.all();
 					return textResult(
 						all.map((r) => `- ${r.name} (${r.language}): ${r.about}`).join("\n") || "No scripts are saved.",
 					);
 				}
 				if (args.action === "show") {
-					const kept = await scripts.get(name);
-					return kept ? textResult(`${kept.language}\n${kept.code}`) : textResult("There is no such script.", true);
+					const script = await kept.get(name);
+					return script
+						? textResult(`${script.language}\n${script.code}`)
+						: textResult("There is no such script.", true);
 				}
 				if (args.action === "remove")
-					return (await scripts.remove(name))
+					return (await kept.remove(name))
 						? textResult(`Deleted ${name}.`)
 						: textResult("There is no such script.", true);
-				const wrong = await scripts.save({ ...args, language: lang(args) });
+				const wrong = await kept.save({ ...args, language: lang(args) });
 				if (wrong) return textResult(wrong, true);
 				return textResult(`Saved ${name}.`);
 			},

@@ -1,166 +1,138 @@
-import type pg from "pg";
-import { type Queryable, tx } from "../db.ts";
+import {
+	and,
+	count,
+	desc,
+	eq,
+	getTableColumns,
+	gt,
+	inArray,
+	isNotNull,
+	isNull,
+	lt,
+	lte,
+	ne,
+	not,
+	or,
+	type SQL,
+	sql,
+} from "drizzle-orm";
+import type { PgColumn, PgUpdateSetSource } from "drizzle-orm/pg-core";
+import type { Db } from "../db.ts";
 import { say } from "../i18n/say.ts";
-import type { Hit } from "../plugin.ts";
-import type { ItemKind, RequestKind } from "./triage.ts";
+import { botReviews, corrections, drafts, habits, items, nul, places, topicRefs, topics } from "../schema.ts";
+import type { RequestKind } from "./triage.ts";
 
-export interface Topic {
-	id: number;
-	fixed: RequestKind | "habits" | null;
-	title: string;
-	about: string;
-	home: string | null;
-	closed: boolean;
-	active_at: Date;
-}
+export type Topic = typeof topics.$inferSelect;
 export interface OpenTopic extends Topic {
 	/** How many requests wait in it. */
 	open: number;
 }
-export interface Place {
-	key: string;
-	/** Whose inbox it is in. */
-	account: string;
-	channel: string;
-	thread_ts: string | null;
-	kind: Hit["kind"];
-	topic_id: number | null;
-	handled_ts: string;
-	latest_ts: string;
-	dirty_at: Date | null;
-}
-export interface Item {
-	id: number;
-	topic_id: number | null;
-	kind: ItemKind;
-	title: string;
-	summary: string;
-	ask: string;
-	excerpt: string;
-	asked_by: string;
-	place_key: string;
-	place_label: string;
-	account: string;
-	channel: string;
-	thread_ts: string | null;
-	message_ts: string;
-	refs: string[];
-	candidates: number[];
-	urgent: boolean;
-	state: "open" | "done" | "dropped";
-	outcome: string | null;
-	card_home: string | null;
-	card_ref: string | null;
-	remind_at: Date | null;
-	reminders: number;
-	created_at: Date;
-	/** Who must act next: the owner, or the one who asked. */
-	waits_on: "owner" | "them";
-	/** Why the assistant thinks this is what was meant. */
-	basis: string;
-	unclear: boolean;
-	ask_back: string;
-	/** The pull request in one line; "" until it was looked up. */
-	detail: string;
-	/** Other names for it, for search. */
-	aliases: string;
-	/** An earlier request much like this one. */
-	related: number | null;
-}
+export type Place = typeof places.$inferSelect;
+export type BotReview = typeof botReviews.$inferSelect;
+export type Draft = typeof drafts.$inferSelect;
+export type Habit = typeof habits.$inferSelect;
+
+const {
+	words: _words,
+	alias_words: _aliasWords,
+	checked_at: _checked,
+	closed_at: _closed,
+	...ITEM
+} = getTableColumns(items);
+/** The columns of a request, without what only a search and the reminders need. */
+export const itemColumns = ITEM;
+export type Item = Omit<typeof items.$inferSelect, "words" | "alias_words" | "checked_at" | "closed_at">;
 export type NewItem = Omit<
 	Item,
 	"id" | "state" | "outcome" | "card_home" | "card_ref" | "reminders" | "waits_on" | "detail"
 >;
-export interface BotReview {
-	id: number;
-	item_id: number;
-	ref: string;
-	comment: string;
-	state: "asking" | "waiting" | "done" | "failed";
-	asked_at: Date;
-}
-export interface Draft {
-	id: number;
-	item_id: number;
-	intro: string;
-	text: string;
-	after: "them" | "done";
-	state: "shown" | "sending" | "sent" | "dropped" | "failed";
-	card_home: string | null;
-	card_ref: string | null;
-	changed_at: Date;
-}
-export interface Habit {
-	id: number;
-	subject: string;
-	rule: string;
-	state: "proposed" | "active" | "off";
-	card_home: string | null;
-	card_ref: string | null;
-}
 
 /** The timestamp just before `ts`. */
 const before = (ts: string) => {
 	const micros = BigInt(ts.replace(".", "")) - 1n;
 	return `${micros / 1_000_000n}.${String(micros % 1_000_000n).padStart(6, "0")}`;
 };
-const OPEN = "(select count(*)::int from items where topic_id = t.id and state = 'open' and kind <> 'note')";
-const nul = (text: string) => text.replaceAll("\0", "");
+const now = sql`now()`;
+const recentTopic = sql`${topics.active_at} > now() - interval '45 days'`;
+const isOpen = eq(items.state, "open");
+const isRequest = ne(items.kind, "note");
+/** What is given, unless it is empty. */
+const orKeep = (value: string, column: PgColumn) => sql`coalesce(nullif(${nul(value)}, ''), ${column})`;
 
-/** Topics, requests and reading positions. Timestamps have one fixed width, so they compare as text. */
+/** Topics, requests and reading positions. Timestamps of messages have one fixed width, so they compare as text. */
 export class DeskStore {
-	readonly #db: Queryable;
-	constructor(db: Queryable) {
+	readonly #db: Db;
+	constructor(db: Db) {
 		this.#db = db;
 	}
 
 	/** All changes of `work`, or none. */
 	atomically<T>(work: (store: DeskStore) => Promise<T>): Promise<T> {
-		return tx(this.#db as pg.Pool, (db) => work(new DeskStore(db)));
-	}
-
-	async #rows<T>(sql: string, values: unknown[] = []): Promise<T[]> {
-		return (await this.#db.query(sql, values)).rows;
+		return this.#db.transaction((tx) => work(new DeskStore(tx)));
 	}
 
 	// Topics
 
 	async fixedTopic(kind: RequestKind | "habits"): Promise<Topic> {
-		await this.#db.query("insert into topics (fixed, title) values ($1, $2) on conflict (fixed) do nothing", [
-			kind,
-			say().topics[kind],
-		]);
-		return (await this.#rows<Topic>("select * from topics where fixed = $1", [kind]))[0]!;
+		await this.#db
+			.insert(topics)
+			.values({ fixed: kind, title: say().topics[kind] })
+			.onConflictDoNothing({ target: topics.fixed });
+		return (await this.#db.select().from(topics).where(eq(topics.fixed, kind)))[0]!;
 	}
 
 	async topic(id: number): Promise<Topic | undefined> {
-		return (await this.#rows<Topic>("select * from topics where id = $1", [id]))[0];
+		return (await this.#db.select().from(topics).where(eq(topics.id, id)))[0];
 	}
 
 	async topicAt(home: string): Promise<Topic | undefined> {
-		return (await this.#rows<Topic>("select * from topics where home = $1", [home]))[0];
+		return (await this.#db.select().from(topics).where(eq(topics.home, home)))[0];
+	}
+
+	#topicsWithOpen() {
+		const open = this.#db
+			.select({ topic_id: items.topic_id, open: count().as("open") })
+			.from(items)
+			.where(and(isOpen, isRequest))
+			.groupBy(items.topic_id)
+			.as("waiting");
+		const n = sql<number>`coalesce(${open.open}, 0)`.mapWith(Number);
+		return {
+			n,
+			query: this.#db
+				.select({ ...getTableColumns(topics), open: n })
+				.from(topics)
+				.leftJoin(open, eq(open.topic_id, topics.id)),
+		};
 	}
 
 	/** For a screen: what is going on, the latest first. */
 	async openTopics(): Promise<OpenTopic[]> {
-		return this.#rows(
-			`select * from (select t.*, ${OPEN} as open from topics t where not closed and fixed is distinct from 'habits') s
-			 where open > 0 or fixed is not null or active_at > now() - interval '45 days'
-			 order by active_at desc, id desc limit 200`,
-		);
+		const { n, query } = this.#topicsWithOpen();
+		return query
+			.where(
+				and(
+					not(topics.closed),
+					sql`${topics.fixed} is distinct from 'habits'`,
+					or(gt(n, 0), isNotNull(topics.fixed), recentTopic),
+				),
+			)
+			.orderBy(desc(topics.active_at), desc(topics.id))
+			.limit(200);
 	}
 
 	async openTopic(id: number): Promise<OpenTopic | undefined> {
-		return (await this.#rows<OpenTopic>(`select t.*, ${OPEN} as open from topics t where id = $1`, [id]))[0];
+		return (await this.#topicsWithOpen().query.where(eq(topics.id, id)))[0];
 	}
 
 	/** Pieces of work that a message may belong to, the latest first. */
-	async workTopics(limit = 30): Promise<Topic[]> {
-		return this.#rows(
-			`select * from topics where fixed is null and not closed and active_at > now() - interval '45 days'
-			 order by active_at desc, id desc limit $1`,
-			[limit],
-		);
+	workTopics(limit = 30): Promise<Topic[]> {
+		return this.#db
+			.select()
+			.from(topics)
+			.where(and(isNull(topics.fixed), not(topics.closed), recentTopic))
+			.orderBy(desc(topics.active_at), desc(topics.id))
+			.limit(limit);
 	}
 
 	/**
@@ -168,442 +140,432 @@ export class DeskStore {
 	 * out: they are in everything.
 	 */
 	async forgottenTopics(text: string, known: number[], limit = 5): Promise<Topic[]> {
-		return this.#rows(
-			`select t.* from topics t,
+		const { rows } = await this.#db.execute<{ id: number }>(sql`
+			select t.id::float8 as id from topics t,
 				lateral (select array(select w from unnest(words(t.title)) w where length(w) > 2) as title) x,
-				lateral (select count(*) as hits from unnest(x.title) w where w = any(words($1))) y
-			 where t.fixed is null and not t.closed and not t.id = any($2)
-				and y.hits >= 2 and y.hits * 2 >= cardinality(x.title)
-			 order by y.hits::float / cardinality(x.title) desc, t.active_at desc limit $3`,
-			[nul(text), known, limit],
-		);
+				lateral (select count(*) as hits from unnest(x.title) w where w = any(words(${nul(text)}))) y
+			where t.fixed is null and not t.closed and y.hits >= 2 and y.hits * 2 >= cardinality(x.title)
+			order by y.hits::float / cardinality(x.title) desc, t.active_at desc limit ${limit + known.length}`);
+		const ids = rows.map((r) => r.id).filter((id) => !known.includes(id));
+		const found = await this.#db.select().from(topics).where(inArray(topics.id, ids));
+		return ids.slice(0, limit).flatMap((id) => found.find((t) => t.id === id) ?? []);
 	}
 
 	async createTopic(title: string, about: string): Promise<Topic> {
-		const rows = await this.#rows<Topic>("insert into topics (title, about) values ($1, $2) returning *", [
-			nul(title),
-			nul(about),
-		]);
-		return rows[0]!;
+		return (
+			await this.#db
+				.insert(topics)
+				.values({ title: nul(title), about: nul(about) })
+				.returning()
+		)[0]!;
 	}
 
 	async touchTopic(id: number, about: string): Promise<void> {
-		await this.#db.query("update topics set active_at = now(), about = coalesce(nullif($2, ''), about) where id = $1", [
-			id,
-			nul(about),
-		]);
+		await this.#db
+			.update(topics)
+			.set({ active_at: now, about: orKeep(about, topics.about) })
+			.where(eq(topics.id, id));
 	}
 
 	async setTopicHome(id: number, home: string | null): Promise<void> {
-		await this.#db.query("update topics set home = $2 where id = $1", [id, home]);
+		await this.#db.update(topics).set({ home }).where(eq(topics.id, id));
 	}
 
 	async renameTopic(home: string, title: string): Promise<void> {
-		await this.#db.query("update topics set title = $2 where home = $1", [home, title]);
+		await this.#db.update(topics).set({ title }).where(eq(topics.home, home));
 	}
 
 	/** Nothing is filed under it any more. */
 	async closeTopic(id: number): Promise<void> {
-		await this.#db.query("update topics set closed = true where id = $1", [id]);
-		await this.#db.query("delete from topic_refs where topic_id = $1", [id]);
-		await this.#db.query("update places set topic_id = null where topic_id = $1", [id]);
+		await this.#db.update(topics).set({ closed: true }).where(eq(topics.id, id));
+		await this.#db.delete(topicRefs).where(eq(topicRefs.topic_id, id));
+		await this.#db.update(places).set({ topic_id: null }).where(eq(places.topic_id, id));
 	}
 
 	async topicOfRefs(refs: string[]): Promise<number | undefined> {
-		const rows = await this.#rows<{ topic_id: number }>(
-			"select topic_id from topic_refs where ref = any($1) group by topic_id order by count(*) desc limit 1",
-			[refs],
-		);
-		return rows[0]?.topic_id;
+		const [best] = await this.#db
+			.select({ topic_id: topicRefs.topic_id })
+			.from(topicRefs)
+			.where(inArray(topicRefs.ref, refs))
+			.groupBy(topicRefs.topic_id)
+			.orderBy(desc(count()))
+			.limit(1);
+		return best?.topic_id;
 	}
 
 	/** What names or continues this matter goes to `topicId` from now on; null: to no topic of its own. */
 	async bind(refs: string[], placeKey: string | null, topicId: number | null): Promise<void> {
-		if (topicId === null) await this.#db.query("delete from topic_refs where ref = any($1)", [refs]);
-		else
-			await this.#db.query(
-				`insert into topic_refs (ref, topic_id) select unnest($1::text[]), $2
-				 on conflict (ref) do update set topic_id = excluded.topic_id`,
-				[refs, topicId],
-			);
+		if (topicId === null) await this.#db.delete(topicRefs).where(inArray(topicRefs.ref, refs));
+		else if (refs.length > 0)
+			await this.#db
+				.insert(topicRefs)
+				.values([...new Set(refs)].map((ref) => ({ ref, topic_id: topicId })))
+				.onConflictDoUpdate({ target: topicRefs.ref, set: { topic_id: topicId } });
 		if (placeKey)
-			await this.#db.query("update places set topic_id = $2 where key = $1 and thread_ts is not null", [
-				placeKey,
-				topicId,
-			]);
+			await this.#db
+				.update(places)
+				.set({ topic_id: topicId })
+				.where(and(eq(places.key, placeKey), isNotNull(places.thread_ts)));
 	}
 
 	// Places
 
 	async places(keys: string[]): Promise<Map<string, Place>> {
-		const rows = await this.#rows<Place>("select * from places where key = any($1)", [keys]);
+		const rows = await this.#db.select().from(places).where(inArray(places.key, keys));
 		return new Map(rows.map((p) => [p.key, p]));
 	}
 
 	/** Notes a new message. A place seen for the first time is new from this message on. */
 	async markNew(
-		place: Pick<Place, "key" | "account" | "channel" | "thread_ts" | "kind">,
+		{ key, account, channel, thread_ts, kind }: Pick<Place, "key" | "account" | "channel" | "thread_ts" | "kind">,
 		ts: string,
-		now: Date,
+		at: Date,
 	): Promise<void> {
-		await this.#db.query(
-			`insert into places (key, account, channel, thread_ts, kind, handled_ts, latest_ts, dirty_at)
-			 values ($1, $2, $3, $4, $5, $6, $7, $8)
-			 on conflict (key) do update set
-				latest_ts = greatest(places.latest_ts, excluded.latest_ts),
-				dirty_at = coalesce(places.dirty_at, excluded.dirty_at)
-			 where excluded.latest_ts > places.handled_ts`,
-			[place.key, place.account, place.channel, place.thread_ts, place.kind, before(ts), ts, now],
-		);
+		await this.#db
+			.insert(places)
+			.values({ key, account, channel, thread_ts, kind, handled_ts: before(ts), latest_ts: ts, dirty_at: at })
+			.onConflictDoUpdate({
+				target: places.key,
+				set: {
+					latest_ts: sql`greatest(${places.latest_ts}, excluded.latest_ts)`,
+					dirty_at: sql`coalesce(${places.dirty_at}, excluded.dirty_at)`,
+				},
+				setWhere: sql`excluded.latest_ts > ${places.handled_ts}`,
+			});
 	}
 
 	/** Places with something new that has gone quiet, or has waited long enough. `soon`: keys that wait only `quiet.soon`. */
-	async duePlaces(
-		now: Date,
+	duePlaces(
+		at: Date,
 		quiet: { soon: number; dm: number; other: number },
 		soon: string[],
 		maxWaitMs: number,
 	): Promise<Place[]> {
-		return this.#rows(
-			`select * from places where dirty_at is not null
-				and (split_part(latest_ts, '.', 1)::bigint * 1000 <= $1::bigint
-					- case when key = any($3) then $4::int when kind = 'dm' then $5::int else $6::int end or dirty_at <= $2)
-			 order by latest_ts`,
-			[now.getTime(), new Date(now.getTime() - maxWaitMs), soon, quiet.soon, quiet.dm, quiet.other],
-		);
+		const isSoon = inArray(places.key, soon);
+		const wait = sql`case when ${isSoon} then ${quiet.soon}::int when ${places.kind} = 'dm' then ${quiet.dm}::int else ${quiet.other}::int end`;
+		return this.#db
+			.select()
+			.from(places)
+			.where(
+				and(
+					isNotNull(places.dirty_at),
+					or(
+						sql`split_part(${places.latest_ts}, '.', 1)::bigint * 1000 <= ${at.getTime()}::bigint - ${wait}`,
+						lte(places.dirty_at, new Date(at.getTime() - maxWaitMs)),
+					),
+				),
+			)
+			.orderBy(places.latest_ts);
 	}
 
-	async markHandled(key: string, ts: string, now: Date): Promise<void> {
-		await this.#db.query(
-			`update places set handled_ts = greatest(handled_ts, $2),
-				dirty_at = case when latest_ts > $2 then $3::timestamptz end where key = $1`,
-			[key, ts, now],
-		);
+	async markHandled(key: string, ts: string, at: Date): Promise<void> {
+		await this.#db
+			.update(places)
+			.set({
+				handled_ts: sql`greatest(${places.handled_ts}, ${ts})`,
+				dirty_at: sql`case when ${places.latest_ts} > ${ts} then ${at.toISOString()}::timestamptz end`,
+			})
+			.where(eq(places.key, key));
 	}
 
 	// Items
 
-	async addItem(i: NewItem): Promise<Item> {
-		const rows = await this.#rows<Item>(
-			`insert into items (topic_id, kind, title, summary, ask, excerpt, asked_by, place_key, place_label, channel,
-				thread_ts, message_ts, refs, candidates, urgent, remind_at, created_at, basis, unclear, ask_back, aliases, related, account)
-			 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23) returning *`,
-			[
-				i.topic_id,
-				i.kind,
-				nul(i.title),
-				nul(i.summary),
-				nul(i.ask),
-				nul(i.excerpt),
-				nul(i.asked_by),
-				i.place_key,
-				nul(i.place_label),
-				i.channel,
-				i.thread_ts,
-				i.message_ts,
-				i.refs,
-				i.candidates,
-				i.urgent,
-				i.remind_at,
-				i.created_at,
-				nul(i.basis),
-				i.unclear,
-				nul(i.ask_back),
-				nul(i.aliases),
-				i.related,
-				i.account,
-			],
-		);
-		return rows[0]!;
+	async addItem(item: NewItem): Promise<Item> {
+		const clean = Object.fromEntries(
+			Object.entries(item).map(([key, value]) => [key, typeof value === "string" ? nul(value) : value]),
+		) as NewItem;
+		return (await this.#db.insert(items).values(clean).returning(ITEM))[0]!;
+	}
+
+	#items(...where: (SQL | undefined)[]) {
+		return this.#db
+			.select(ITEM)
+			.from(items)
+			.where(and(...where));
+	}
+
+	/** Changes a request that is still open. */
+	async #change(id: number, news: PgUpdateSetSource<typeof items>): Promise<Item | undefined> {
+		return (
+			await this.#db
+				.update(items)
+				.set(news)
+				.where(and(eq(items.id, id), isOpen))
+				.returning(ITEM)
+		)[0];
 	}
 
 	async item(id: number): Promise<Item | undefined> {
-		return (await this.#rows<Item>("select * from items where id = $1", [id]))[0];
+		return (await this.#items(eq(items.id, id)))[0];
 	}
 
 	async itemAt(home: string, ref: string): Promise<Item | undefined> {
-		return (await this.#rows<Item>("select * from items where card_home = $1 and card_ref = $2", [home, ref]))[0];
+		return (await this.#items(eq(items.card_home, home), eq(items.card_ref, ref)))[0];
 	}
 
 	/** Requests still waiting for the owner, oldest first. */
-	async openRequests(topicId?: number): Promise<Item[]> {
-		return this.#rows(
-			`select * from items where state = 'open' and kind <> 'note' and ($1::bigint is null or topic_id = $1)
-			 order by created_at, id`,
-			[topicId ?? null],
-		);
+	openRequests(topicId?: number): Promise<Item[]> {
+		const inTopic = topicId === undefined ? undefined : eq(items.topic_id, topicId);
+		return this.#items(isOpen, isRequest, inTopic).orderBy(items.created_at, items.id);
 	}
 
 	/** Open requests, and notes that the owner must file. */
-	async waiting(): Promise<Item[]> {
-		return this.#rows(
-			"select * from items where state = 'open' and (kind <> 'note' or topic_id is null) order by created_at, id",
-		);
+	waiting(): Promise<Item[]> {
+		return this.#items(isOpen, or(isRequest, isNull(items.topic_id))).orderBy(items.created_at, items.id);
 	}
 
-	async recent(topicId: number, limit: number): Promise<Item[]> {
-		return this.#rows(
-			"select * from items where topic_id = $1 and state <> 'open' order by created_at desc, id desc limit $2",
-			[topicId, limit],
-		);
+	recent(topicId: number, limit: number): Promise<Item[]> {
+		return this.#items(eq(items.topic_id, topicId), not(isOpen))
+			.orderBy(desc(items.created_at), desc(items.id))
+			.limit(limit);
 	}
 
-	async settledLately(): Promise<Item[]> {
-		return this.#rows(
-			`select * from items where state <> 'open' and kind <> 'note' and closed_at > now() - interval '24 hours'
-			 order by closed_at desc limit 20`,
-		);
+	settledLately(): Promise<Item[]> {
+		return this.#items(not(isOpen), isRequest, sql`${items.closed_at} > now() - interval '24 hours'`)
+			.orderBy(desc(items.closed_at))
+			.limit(20);
 	}
 
-	async unshown(): Promise<Item[]> {
-		return this.#rows("select * from items where state = 'open' and card_ref is null order by id");
+	unshown(): Promise<Item[]> {
+		return this.#items(isOpen, isNull(items.card_ref)).orderBy(items.id);
 	}
 
 	/** Whether messages in this topic came from this conversation. */
 	async cameFrom(topicId: number, account: string, channel: string): Promise<boolean> {
-		const rows = await this.#rows("select from items where topic_id = $1 and account = $2 and channel = $3 limit 1", [
-			topicId,
-			account,
-			channel,
-		]);
+		const rows = await this.#db
+			.select({ id: items.id })
+			.from(items)
+			.where(and(eq(items.topic_id, topicId), eq(items.account, account), eq(items.channel, channel)))
+			.limit(1);
 		return rows.length > 0;
 	}
 
 	async setCard(id: number, home: string | null, ref: string | null): Promise<void> {
-		await this.#db.query("update items set card_home = $2, card_ref = $3 where id = $1", [id, home, ref]);
+		await this.#db.update(items).set({ card_home: home, card_ref: ref }).where(eq(items.id, id));
 	}
 
 	/** News of a request that is still open. */
-	async updateItem(
+	updateItem(
 		id: number,
 		news: { summary: string; ask: string; refs: string[]; basis: string; unclear: boolean; aliases: string },
 	): Promise<Item | undefined> {
-		const rows = await this.#rows<Item>(
-			`update items set summary = coalesce(nullif($2, ''), summary), ask = coalesce(nullif($3, ''), ask),
-				refs = array(select distinct unnest(refs || $4::text[])), basis = coalesce(nullif($5, ''), basis),
-				unclear = unclear and $6, aliases = left(array_to_string(array(
-					select distinct a from unnest(string_to_array(aliases || ', ' || $7, ', ')) a where a <> '' order by a), ', '), 1000), detail = case when $4::text[] <@ refs then detail else '' end
-			 where id = $1 and state = 'open' returning *`,
-			[id, nul(news.summary), nul(news.ask), news.refs, nul(news.basis), news.unclear, nul(news.aliases)],
-		);
-		return rows[0];
+		const refs = sql.param(news.refs, items.refs);
+		return this.#change(id, {
+			summary: orKeep(news.summary, items.summary),
+			ask: orKeep(news.ask, items.ask),
+			basis: orKeep(news.basis, items.basis),
+			refs: sql`array(select distinct unnest(${items.refs} || ${refs}::text[]))`,
+			unclear: sql`${items.unclear} and ${news.unclear}`,
+			aliases: sql`left(array_to_string(array(
+				select distinct a from unnest(string_to_array(${items.aliases} || ', ' || ${nul(news.aliases)}, ', ')) a
+				where a <> '' order by a), ', '), 1000)`,
+			detail: sql`case when ${refs}::text[] <@ ${items.refs} then ${items.detail} else '' end`,
+		});
 	}
 
 	async setDetail(id: number, detail: string): Promise<void> {
-		await this.#db.query("update items set detail = $2 where id = $1", [id, nul(detail)]);
+		await this.#db
+			.update(items)
+			.set({ detail: nul(detail) })
+			.where(eq(items.id, id));
 	}
 
 	/** The assistant was wrong about what is meant. */
-	async forgetObject(id: number): Promise<Item | undefined> {
-		const rows = await this.#rows<Item>(
-			`update items set refs = '{}', basis = '', detail = '', unclear = true where id = $1 and state = 'open' returning *`,
-			[id],
-		);
-		return rows[0];
+	forgetObject(id: number): Promise<Item | undefined> {
+		return this.#change(id, { refs: [], basis: "", detail: "", unclear: true });
 	}
 
 	/** The next step is up to the one who asked. */
-	async waitOnThem(id: number): Promise<Item | undefined> {
-		const rows = await this.#rows<Item>(
-			"update items set waits_on = 'them', remind_at = null where id = $1 and state = 'open' returning *",
-			[id],
-		);
-		return rows[0];
+	waitOnThem(id: number): Promise<Item | undefined> {
+		return this.#change(id, { waits_on: "them", remind_at: null });
 	}
 
 	/** They did it. Gets a new card, so that the owner hears of it. */
-	async handBack(id: number, remindAt: Date | null): Promise<Item | undefined> {
-		const rows = await this.#rows<Item>(
-			`update items set waits_on = 'owner', remind_at = $2, reminders = 0, card_home = null, card_ref = null
-			 where id = $1 and state = 'open' returning *`,
-			[id, remindAt],
-		);
-		return rows[0];
+	handBack(id: number, remindAt: Date | null): Promise<Item | undefined> {
+		return this.#change(id, {
+			waits_on: "owner",
+			remind_at: remindAt,
+			reminders: 0,
+			card_home: null,
+			card_ref: null,
+		});
 	}
 
 	/** Undefined when it was closed already. */
-	async closeItem(id: number, state: "done" | "dropped", outcome: string): Promise<Item | undefined> {
-		const rows = await this.#rows<Item>(
-			`update items set state = $2, outcome = $3, closed_at = now(), remind_at = null
-			 where id = $1 and state = 'open' returning *`,
-			[id, state, outcome],
-		);
-		return rows[0];
+	closeItem(id: number, state: "done" | "dropped", outcome: string): Promise<Item | undefined> {
+		return this.#change(id, { state, outcome, closed_at: now, remind_at: null });
 	}
 
-	async moveItem(id: number, topicId: number): Promise<Item | undefined> {
-		const rows = await this.#rows<Item>(
-			`update items set topic_id = $2, candidates = '{}', card_home = null, card_ref = null
-			 where id = $1 and state = 'open' returning *`,
-			[id, topicId],
-		);
-		return rows[0];
+	moveItem(id: number, topicId: number): Promise<Item | undefined> {
+		return this.#change(id, { topic_id: topicId, candidates: [], card_home: null, card_ref: null });
 	}
 
-	async setReminder(id: number, at: Date | null, reminders: number): Promise<Item | undefined> {
-		const rows = await this.#rows<Item>(
-			"update items set remind_at = $2, reminders = $3 where id = $1 and state = 'open' returning *",
-			[id, at, reminders],
-		);
-		return rows[0];
+	setReminder(id: number, at: Date | null, reminders: number): Promise<Item | undefined> {
+		return this.#change(id, { remind_at: at, reminders });
 	}
 
 	/** Requests to remind the owner of by `at`. */
-	async dueItems(at: Date): Promise<Item[]> {
-		return this.#rows(
-			"select * from items where state = 'open' and kind <> 'note' and remind_at <= $1 order by created_at, id",
-			[at],
-		);
+	dueItems(at: Date): Promise<Item[]> {
+		return this.#items(isOpen, isRequest, lte(items.remind_at, at)).orderBy(items.created_at, items.id);
 	}
 
 	/** Open requests not looked at since `since`; reviews, which the owner does elsewhere, since `reviewsSince`. */
-	async uncheckedItems(since: Date, reviewsSince: Date, limit: number): Promise<Item[]> {
-		return this.#rows(
-			`select * from items where state = 'open' and kind <> 'note'
-				and checked_at < case when kind = 'review' and refs <> '{}' then $2::timestamptz else $1::timestamptz end
-			 order by checked_at limit $3`,
-			[since, reviewsSince, limit],
-		);
+	uncheckedItems(since: Date, reviewsSince: Date, limit: number): Promise<Item[]> {
+		const elsewhere = sql`${items.kind} = 'review' and ${items.refs} <> '{}'`;
+		const limitOf = sql`case when ${elsewhere} then ${reviewsSince.toISOString()}::timestamptz else ${since.toISOString()}::timestamptz end`;
+		return this.#items(isOpen, isRequest, lt(items.checked_at, limitOf)).orderBy(items.checked_at).limit(limit);
 	}
 
 	async markChecked(id: number): Promise<void> {
-		await this.#db.query("update items set checked_at = now() where id = $1", [id]);
+		await this.#db.update(items).set({ checked_at: now }).where(eq(items.id, id));
 	}
 
 	// Reviews by bots
 
 	/** Undefined while another one for the same pull request is open. */
 	async startReview(itemId: number, ref: string, comment: string, at: Date): Promise<BotReview | undefined> {
-		const rows = await this.#rows<BotReview>(
-			`insert into bot_reviews (item_id, ref, comment, state, asked_at) values ($1, $2, $3, 'asking', $4)
-			 on conflict do nothing returning *`,
-			[itemId, ref, comment, at],
-		);
-		return rows[0];
+		const [started] = await this.#db
+			.insert(botReviews)
+			.values({ item_id: itemId, ref, comment, state: "asking", asked_at: at })
+			.onConflictDoNothing()
+			.returning();
+		return started;
 	}
 
 	async setReview(id: number, state: BotReview["state"]): Promise<void> {
-		await this.#db.query("update bot_reviews set state = $2 where id = $1", [id, state]);
+		await this.#db.update(botReviews).set({ state }).where(eq(botReviews.id, id));
 	}
 
-	async openReviews(itemId?: number): Promise<BotReview[]> {
-		return this.#rows(
-			`select * from bot_reviews where state in ('asking', 'waiting') and ($1::bigint is null or item_id = $1)
-			 order by id`,
-			[itemId ?? null],
-		);
+	openReviews(itemId?: number): Promise<BotReview[]> {
+		const ofItem = itemId === undefined ? undefined : eq(botReviews.item_id, itemId);
+		return this.#db
+			.select()
+			.from(botReviews)
+			.where(and(inArray(botReviews.state, ["asking", "waiting"]), ofItem))
+			.orderBy(botReviews.id);
 	}
 
 	async lastReview(itemId: number, ref: string): Promise<BotReview | undefined> {
-		const rows = await this.#rows<BotReview>(
-			"select * from bot_reviews where item_id = $1 and ref = $2 order by asked_at desc limit 1",
-			[itemId, ref],
-		);
-		return rows[0];
+		const [last] = await this.#db
+			.select()
+			.from(botReviews)
+			.where(and(eq(botReviews.item_id, itemId), eq(botReviews.ref, ref)))
+			.orderBy(desc(botReviews.asked_at))
+			.limit(1);
+		return last;
 	}
 
 	// Messages for the owner to send
 
 	async addDraft(itemId: number, intro: string, text: string, after: Draft["after"]): Promise<void> {
-		await this.#db.query("insert into drafts (item_id, intro, text, after) values ($1, $2, $3, $4)", [
-			itemId,
-			nul(intro),
-			nul(text),
-			after,
-		]);
+		await this.#db.insert(drafts).values({ item_id: itemId, intro: nul(intro), text: nul(text), after });
+	}
+
+	#drafts(...where: SQL[]): Promise<Draft[]> {
+		return this.#db
+			.select()
+			.from(drafts)
+			.where(and(...where))
+			.orderBy(drafts.id);
 	}
 
 	async draft(id: number): Promise<Draft | undefined> {
-		return (await this.#rows<Draft>("select * from drafts where id = $1", [id]))[0];
+		return (await this.#drafts(eq(drafts.id, id)))[0];
 	}
 
 	async draftAt(home: string, ref: string): Promise<Draft | undefined> {
-		return (await this.#rows<Draft>("select * from drafts where card_home = $1 and card_ref = $2", [home, ref]))[0];
+		return (await this.#drafts(eq(drafts.card_home, home), eq(drafts.card_ref, ref)))[0];
 	}
 
-	async shownDrafts(itemId: number): Promise<Draft[]> {
-		return this.#rows("select * from drafts where item_id = $1 and state = 'shown' order by id", [itemId]);
+	shownDrafts(itemId: number): Promise<Draft[]> {
+		return this.#drafts(eq(drafts.item_id, itemId), eq(drafts.state, "shown"));
 	}
 
-	async unshownDrafts(): Promise<Draft[]> {
-		return this.#rows("select * from drafts where state = 'shown' and card_ref is null order by id");
+	unshownDrafts(): Promise<Draft[]> {
+		return this.#drafts(eq(drafts.state, "shown"), isNull(drafts.card_ref));
 	}
 
-	async stuckDrafts(since: Date): Promise<Draft[]> {
-		return this.#rows("select * from drafts where state = 'sending' and changed_at < $1", [since]);
+	stuckDrafts(since: Date): Promise<Draft[]> {
+		return this.#drafts(eq(drafts.state, "sending"), lt(drafts.changed_at, since));
 	}
 
 	async setDraftCard(id: number, home: string, ref: string): Promise<void> {
-		await this.#db.query("update drafts set card_home = $2, card_ref = $3 where id = $1", [id, home, ref]);
+		await this.#db.update(drafts).set({ card_home: home, card_ref: ref }).where(eq(drafts.id, id));
 	}
 
 	/** Undefined when it was no longer in state `from`. `text`: what the owner made of it. */
 	async moveDraft(id: number, from: Draft["state"], to: Draft["state"], text?: string): Promise<Draft | undefined> {
-		const rows = await this.#rows<Draft>(
-			`update drafts set state = $3, changed_at = now(), text = coalesce($4, text)
-			 where id = $1 and state = $2 returning *`,
-			[id, from, to, text === undefined ? null : nul(text)],
-		);
-		return rows[0];
+		const [moved] = await this.#db
+			.update(drafts)
+			.set({ state: to, changed_at: now, ...(text === undefined ? {} : { text: nul(text) }) })
+			.where(and(eq(drafts.id, id), eq(drafts.state, from)))
+			.returning();
+		return moved;
 	}
 
 	// Habits
 
 	async addHabit(subject: string, rule: string, state: Habit["state"]): Promise<Habit> {
-		const rows = await this.#rows<Habit>("insert into habits (subject, rule, state) values ($1, $2, $3) returning *", [
-			nul(subject),
-			nul(rule),
-			state,
-		]);
-		return rows[0]!;
+		const habit = { subject: nul(subject), rule: nul(rule), state };
+		return (await this.#db.insert(habits).values(habit).returning())[0]!;
 	}
 
 	async habit(id: number): Promise<Habit | undefined> {
-		return (await this.#rows<Habit>("select * from habits where id = $1", [id]))[0];
+		return (await this.#db.select().from(habits).where(eq(habits.id, id)))[0];
 	}
 
-	async habits(): Promise<Habit[]> {
-		return this.#rows("select * from habits order by id");
+	habits(): Promise<Habit[]> {
+		return this.#db.select().from(habits).orderBy(habits.id);
 	}
 
 	/** What the owner confirmed, for a prompt. */
 	async habitLines(): Promise<string[]> {
-		const rows = await this.#rows<{ line: string }>(
-			`select case when subject = '' then rule else subject || ': ' || rule end as line
-			 from habits where state = 'active' order by id desc limit 60`,
-		);
-		return rows.map((r) => r.line);
+		const rows = await this.#db
+			.select()
+			.from(habits)
+			.where(eq(habits.state, "active"))
+			.orderBy(desc(habits.id))
+			.limit(60);
+		return rows.map(({ subject, rule }) => (subject ? `${subject}: ${rule}` : rule));
 	}
 
 	async setHabit(id: number, habit: Pick<Habit, "subject" | "rule" | "state">): Promise<Habit | undefined> {
-		const rows = await this.#rows<Habit>(
-			"update habits set subject = $2, rule = $3, state = $4 where id = $1 returning *",
-			[id, nul(habit.subject), nul(habit.rule), habit.state],
-		);
-		return rows[0];
+		const [changed] = await this.#db
+			.update(habits)
+			.set({ subject: nul(habit.subject), rule: nul(habit.rule), state: habit.state })
+			.where(eq(habits.id, id))
+			.returning();
+		return changed;
 	}
 
 	async setHabitCard(id: number, home: string, ref: string): Promise<void> {
-		await this.#db.query("update habits set card_home = $2, card_ref = $3 where id = $1", [id, home, ref]);
+		await this.#db.update(habits).set({ card_home: home, card_ref: ref }).where(eq(habits.id, id));
 	}
 
 	async addCorrection(detail: string): Promise<void> {
-		await this.#db.query("insert into corrections (detail) values ($1)", [nul(detail)]);
+		await this.#db.insert(corrections).values({ detail: nul(detail) });
 	}
 
 	/** The latest corrections, for a prompt. */
 	async corrections(limit = 10): Promise<string[]> {
-		const rows = await this.#rows<{ detail: string }>("select detail from corrections order by id desc limit $1", [
-			limit,
-		]);
+		const rows = await this.#db
+			.select({ detail: corrections.detail })
+			.from(corrections)
+			.orderBy(desc(corrections.id))
+			.limit(limit);
 		return rows.map((r) => r.detail);
 	}
 
-	async unlearned(): Promise<{ id: number; detail: string }[]> {
-		return this.#rows("select id, detail from corrections where not learned order by id limit 50");
+	unlearned(): Promise<{ id: number; detail: string }[]> {
+		return this.#db
+			.select({ id: corrections.id, detail: corrections.detail })
+			.from(corrections)
+			.where(not(corrections.learned))
+			.orderBy(corrections.id)
+			.limit(50);
 	}
 
 	async markLearned(ids: number[]): Promise<void> {
-		await this.#db.query("update corrections set learned = true where id = any($1)", [ids]);
+		await this.#db.update(corrections).set({ learned: true }).where(inArray(corrections.id, ids));
 	}
 }

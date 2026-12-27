@@ -1,8 +1,10 @@
-import type pg from "pg";
-import type { Item } from "../desk/desk-store.ts";
+import { eq, inArray, type SQL, sql } from "drizzle-orm";
+import type { Db } from "../db.ts";
+import { type Item, itemColumns } from "../desk/desk-store.ts";
 import type { ItemKind } from "../desk/triage.ts";
 import { say } from "../i18n/say.ts";
 import { errorKind, log } from "../log.ts";
+import { items, notes, nul, topics } from "../schema.ts";
 import { line } from "../text.ts";
 import { addDays, at, isDay, local } from "../time.ts";
 import { type CatalogTool, textResult } from "../tools.ts";
@@ -28,12 +30,7 @@ interface Found<T> {
 	rows: T[];
 }
 export type FoundItem = Item & { topic: string | null };
-export interface FoundNote {
-	id: number;
-	content: string;
-	created_at: Date;
-	replaced_at: Date | null;
-}
+export type FoundNote = Pick<typeof notes.$inferSelect, "id" | "content" | "created_at" | "replaced_at">;
 export interface FoundChat {
 	question: string;
 	answer: string;
@@ -45,11 +42,12 @@ export interface FoundChat {
  * Ranks `docs`, a query that gives id, at, main and extra. A rare word counts more than a common one, and a word found
  * only in the aliases counts less. No word is required: how well the best ones match decides where the list ends.
  */
-const ranked = (docs: string) => `
-	with q as materialized (select w from unnest(words($1)) w),
+const ranked = (docs: SQL, q: Query) => sql`
+	with q as materialized (select w from unnest(words(${nul(q.text)})) w),
 	docs as materialized (
 		select * from (${docs}) d
-		where words($2) <@ d.main and ($3::timestamptz is null or d.at >= $3) and ($4::timestamptz is null or d.at < $4)
+		where words(${nul(q.person ?? "")}) <@ d.main
+			${q.from ? sql`and d.at >= ${q.from.toISOString()}` : sql``} ${q.to ? sql`and d.at < ${q.to.toISOString()}` : sql``}
 	),
 	hits as materialized (
 		select d.id, q.w, case when q.w = any(d.main) then 1 else 0.7 end as weight
@@ -61,74 +59,77 @@ const ranked = (docs: string) => `
 	scores as materialized (
 		select id, sum(weight * value) as score, count(*) as matched from hits join rarity using (w) group by id
 	)
-	select d.id, count(*) over ()::int as total, coalesce(s.matched, 0) = (select count(*) from q) as exact
+	select d.id::float8 as id, count(*) over ()::int as total, coalesce(s.matched, 0) = (select count(*) from q) as exact
 	from docs d left join scores s using (id)
 	where not exists (select from q) or s.score >= 0.3 * (select max(score) from scores)
-	order by s.score desc nulls last, d.at desc, d.id desc limit $5`;
-
-const nul = (text: string) => text.replaceAll("\0", "");
+	order by s.score desc nulls last, d.at desc, d.id desc limit ${q.limit}`;
 
 /** Looks things up in everything the assistant has written down. */
 export class Search {
-	readonly #pool: pg.Pool;
-	constructor(pool: pg.Pool) {
-		this.#pool = pool;
+	readonly #db: Db;
+	constructor(db: Db) {
+		this.#db = db;
 	}
 
-	async #find<T extends { id: number }>(docs: string, load: string, q: Query, more: unknown[] = []): Promise<Found<T>> {
-		const { rows: found } = await this.#pool.query(ranked(docs), [
-			nul(q.text),
-			nul(q.person ?? ""),
-			q.from ?? null,
-			q.to ?? null,
-			q.limit,
-			...more,
-		]);
-		const ids = found.map((f) => f.id);
-		const { rows } = ids.length > 0 ? await this.#pool.query(load, [ids]) : { rows: [] };
-		const byId = new Map(rows.map((r) => [r.id, r]));
+	/** `load`: fetches what was found, by id. */
+	async #find<T extends { id: number }>(
+		docs: SQL,
+		q: Query,
+		load: (ids: number[]) => PromiseLike<T[]>,
+	): Promise<Found<T>> {
+		const { rows: found } = await this.#db.execute<{ id: number; total: number; exact: boolean }>(ranked(docs, q));
+		const byId = new Map(found.length > 0 ? (await load(found.map((f) => f.id))).map((r) => [r.id, r]) : []);
 		return {
 			total: found[0]?.total ?? 0,
 			exact: found[0]?.exact ?? false,
-			rows: ids.flatMap((id) => byId.get(id) ?? []),
+			rows: found.flatMap((f) => byId.get(f.id) ?? []),
 		};
 	}
 
 	/** Requests and messages from others, open and closed. */
-	items(q: ItemQuery): Promise<Found<FoundItem>> {
+	items({ kind, open, ...q }: ItemQuery): Promise<Found<FoundItem>> {
+		const waits = sql`(i.state = 'open' and i.kind <> 'note')`;
 		return this.#find(
-			`select i.id, i.created_at as at, i.words || words(coalesce(t.title, '')) as main, i.alias_words as extra
-			 from items i left join topics t on t.id = i.topic_id
-			 where ($6::text is null or i.kind = $6)
-				and ($7::boolean is null or (i.state = 'open' and i.kind <> 'note') = $7)`,
-			"select i.*, t.title as topic from items i left join topics t on t.id = i.topic_id where i.id = any($1)",
+			sql`select i.id, i.created_at as at, i.words || words(coalesce(t.title, '')) as main, i.alias_words as extra
+				from items i left join topics t on t.id = i.topic_id
+				where true ${kind ? sql`and i.kind = ${kind}` : sql``} ${typeof open === "boolean" ? sql`and ${waits} = ${open}` : sql``}`,
 			q,
-			[q.kind ?? null, q.open ?? null],
+			(ids) =>
+				this.#db
+					.select({ ...itemColumns, topic: topics.title })
+					.from(items)
+					.leftJoin(topics, eq(topics.id, items.topic_id))
+					.where(inArray(items.id, ids)),
 		);
 	}
 
 	/** Notes, also those that are no longer true. */
 	notes(q: Query): Promise<Found<FoundNote>> {
-		return this.#find(
-			"select id, created_at as at, words as main, alias_words as extra from notes",
-			"select id, content, created_at, replaced_at from notes where id = any($1)",
-			q,
+		const { id, content, created_at, replaced_at } = notes;
+		return this.#find(sql`select id, created_at as at, words as main, alias_words as extra from notes`, q, (ids) =>
+			this.#db.select({ id, content, created_at, replaced_at }).from(notes).where(inArray(id, ids)),
 		);
 	}
 
 	/** What the owner asked the assistant and the answers. A question without an answer yet is the one being worked on. */
 	chats(q: Query): Promise<Found<FoundChat & { id: number }>> {
-		const answer = (columns: string) =>
-			`join messages m on m.inbox_id = i.id
-			 join lateral (select ${columns} from messages r where r.thread_id = m.thread_id and r.id > m.id
-				and r.answer_words is not null order by r.id limit 1) a on true`;
+		const answer = (column: SQL) =>
+			sql`join messages m on m.inbox_id = i.id
+				join lateral (select ${column} from messages r where r.thread_id = m.thread_id and r.id > m.id
+					and r.answer_words is not null order by r.id limit 1) a on true`;
 		return this.#find(
-			`select i.id, i.created_at as at, i.words || a.answer_words as main, '{}'::text[] as extra
-			 from inbox i ${answer("r.answer_words")} where i.origin not like 'event:%'`,
-			`select i.id, i.created_at, i.text as question, t.title,
-				(select string_agg(c->>'text', ' ') from json_array_elements(a.payload->'content') c where c->>'type' = 'text') as answer
-			 from inbox i join threads t on t.id = i.thread_id ${answer("r.payload")} where i.id = any($1)`,
+			sql`select i.id, i.created_at as at, i.words || a.answer_words as main, '{}'::text[] as extra
+				from inbox i ${answer(sql`r.answer_words`)} where i.origin not like 'event:%'`,
 			q,
+			async (ids) => {
+				type Row = Omit<FoundChat, "created_at"> & { id: number; created_at: string };
+				const { rows } = await this.#db.execute<Row>(sql`
+					select i.id::float8 as id, i.created_at, i.text as question, t.title,
+						(select string_agg(c->>'text', ' ') from json_array_elements(a.payload->'content') c where c->>'type' = 'text') as answer
+					from inbox i join threads t on t.id = i.thread_id ${answer(sql`r.payload`)}
+					where i.id in ${ids}`);
+				return rows.map((r) => ({ ...r, created_at: new Date(r.created_at) }));
+			},
 		);
 	}
 }

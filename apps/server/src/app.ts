@@ -48,7 +48,7 @@ export interface App {
 }
 
 /** `terminal`: a channel that belongs to no account. The accounts' own channels then receive nothing. */
-export async function createApp({ pool, store, unlock }: Database, terminal?: ChannelPart): Promise<App> {
+export async function createApp({ db, store, unlock }: Database, terminal?: ChannelPart): Promise<App> {
 	const models = createModels({ identity: { userAgent: "short", attribution: null } });
 	models.setProvider(anthropicProvider());
 	const model = models.getModel("anthropic", config.modelId);
@@ -56,7 +56,7 @@ export async function createApp({ pool, store, unlock }: Database, terminal?: Ch
 	const apiKey = config.anthropicKey();
 
 	const listeners = new Set<() => void>();
-	const { accounts, accountStore } = await openAccounts(pool, {
+	const { accounts, accountStore } = await openAccounts(db, {
 		assistant: (id) =>
 			assistantFor(
 				id,
@@ -75,11 +75,11 @@ export async function createApp({ pool, store, unlock }: Database, terminal?: Ch
 	const code = new CodeHosts(() => accounts.having("code"));
 	const inbox = (id: string) => accounts.having("inbox").find(([account]) => account === id)?.[1];
 
-	const memory = new Memory(pool);
-	const search = new Search(pool);
-	const schedules = new Schedules(pool);
-	const deskStore = new DeskStore(pool);
-	const spending = new Spending(pool);
+	const memory = new Memory(db);
+	const search = new Search(db);
+	const schedules = new Schedules(db);
+	const deskStore = new DeskStore(db);
+	const spending = new Spending(db);
 	const askFor = (purpose: Purpose) => asker(models, model, apiKey, (answer) => spending.add(purpose, answer));
 
 	const noticeThread = async (): Promise<string> => {
@@ -119,9 +119,9 @@ export async function createApp({ pool, store, unlock }: Database, terminal?: Ch
 		notify,
 	});
 	const box = new Box();
-	const scripts = new Scripts(pool);
+	const scripts = new Scripts(db);
 	const scriptsInBox = scriptTools(scripts, box);
-	const codeInBox = codeTools(pool, box, (repo) => code.for(repo));
+	const codeInBox = codeTools(db, box, (repo) => code.for(repo));
 	const catalog = () => [...accounts.tools(), ...scriptsInBox, ...(code.any ? codeInBox : [])];
 	const probes = new Probes({ schedules, catalog, ask: askFor("check"), notify });
 	const always = [searchTool(search, (item) => desk.link(item)), ...memory.tools(), scheduleTool(schedules, probes)];

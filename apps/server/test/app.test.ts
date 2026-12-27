@@ -19,7 +19,7 @@ const freePort = () =>
 	});
 
 test("the app runs with a profile and one key only; accounts can come later, and one that is broken is no harm", async () => {
-	const { pool, store, drop } = await database();
+	const { db, pool, store, drop } = await database();
 	const secrets = mkdtempSync(join(tmpdir(), "app-"));
 	writeFileSync(join(secrets, "anthropic-api-key"), "sk-ant-test");
 	await saveProfile(store, TESTER);
@@ -53,7 +53,7 @@ test("the app runs with a profile and one key only; accounts can come later, and
 		for (const id of ["telegram", "slack", "google", "github", "mcp"]) assert.ok(ids.includes(id), id);
 		assert.equal((await get("/desk")).on, false);
 
-		await new AccountStore(pool).add({ id: "telegram", plugin: "telegram", title: "T", settings: {}, version: 1 });
+		await new AccountStore(db).add({ id: "telegram", plugin: "telegram", title: "T", settings: {}, version: 1 });
 		const response = await fetch(`${url}/api/accounts`, {
 			method: "POST",
 			headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },

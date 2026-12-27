@@ -1,9 +1,11 @@
-import type pg from "pg";
+import { eq } from "drizzle-orm";
+import type { Db } from "../db.ts";
 import { lineDiff } from "../diff.ts";
 import { say } from "../i18n/say.ts";
 import { log } from "../log.ts";
 import type { CodeHost, FileChange, Git } from "../plugin.ts";
 import { me } from "../profile.ts";
+import { pushes } from "../schema.ts";
 import { looksSecret } from "../text.ts";
 import { type CatalogTool, Refusal, textResult } from "../tools.ts";
 import type { Box } from "./box.ts";
@@ -16,17 +18,7 @@ const MAX_DIFF = 7_000;
 const PUSH = "box__push_code";
 const SHA = /^[0-9a-f]{40}$/;
 
-interface Push {
-	id: number;
-	repo: string;
-	branch: string;
-	is_new: boolean;
-	parent: string;
-	message: string;
-	files: FileChange[];
-	summary: string;
-	pushed: string | null;
-}
+type Push = typeof pushes.$inferSelect;
 
 /** Unpacks a repository in the box, as one commit to compare with. Keeps changes that were not pushed, unless told. */
 const UNPACK = `set -e
@@ -161,10 +153,13 @@ async function summarize(git: Git, repo: string, base: string, files: FileChange
 }
 
 /** The whole change behind an approval card; undefined when the card shows all of it or is about something else. */
-export async function longDiff(pool: pg.Pool, a: { tool: string; args: Record<string, unknown> }) {
+export async function longDiff(db: Db, a: { tool: string; args: Record<string, unknown> }) {
 	if (a.tool !== PUSH) return undefined;
-	const { rows } = await pool.query("select diff from pushes where id = $1", [Number(a.args.id)]);
-	const diff: string = rows[0]?.diff ?? "";
+	const [push] = await db
+		.select({ diff: pushes.diff })
+		.from(pushes)
+		.where(eq(pushes.id, Number(a.args.id)));
+	const diff = push?.diff ?? "";
 	return diff.length > MAX_DIFF ? diff : undefined;
 }
 
@@ -178,7 +173,7 @@ export const branchPrefix = (assistant: string) =>
 
 /** `hostOf`: the account that can see a repository. */
 export function codeTools(
-	pool: pg.Pool,
+	db: Db,
 	box: Pick<Box, "run">,
 	hostOf: (repo: string) => Promise<CodeHost | undefined>,
 ): CatalogTool[] {
@@ -188,7 +183,12 @@ export function codeTools(
 		return found;
 	};
 	const pushOf = async (id: unknown): Promise<Push | undefined> =>
-		(await pool.query("select * from pushes where id = $1", [Number(id)])).rows[0];
+		(
+			await db
+				.select()
+				.from(pushes)
+				.where(eq(pushes.id, Number(id)))
+		)[0];
 	const card = (p: Push) => {
 		const words = say().code;
 		return [
@@ -293,14 +293,11 @@ export function codeTools(
 						);
 					const { files: kept, text, diff } = await summarize(git, repo, base, files);
 					if (kept.length === 0) throw new Refusal("There is nothing to push.");
-					const { rows } = await pool.query(
-						`insert into pushes (repo, branch, is_new, parent, message, files, summary, diff)
-						 values ($1, $2, $3, $4, $5, $6, $7, $8) returning *`,
-						[repo, branch, !head, base, message, JSON.stringify(kept), text, diff],
-					);
-					return textResult(
-						`Prepared as ${rows[0].id}. Call push_code with this id for the owner to approve.\n${text}`,
-					);
+					const [push] = await db
+						.insert(pushes)
+						.values({ repo, branch, is_new: !head, parent: base, message, files: kept, summary: text, diff })
+						.returning({ id: pushes.id });
+					return textResult(`Prepared as ${push!.id}. Call push_code with this id for the owner to approve.\n${text}`);
 				}),
 		},
 		{
@@ -333,7 +330,7 @@ export function codeTools(
 					if ((await git.at(p.repo, p.parent)).main === p.branch)
 						throw new Refusal("This is the default branch, so it was not pushed.");
 					const sha = await git.push(p);
-					await pool.query("update pushes set pushed = $2, files = '[]' where id = $1", [p.id, sha]);
+					await db.update(pushes).set({ pushed: sha, files: [] }).where(eq(pushes.id, p.id));
 					log("code.pushed", { files: p.files.length });
 					return textResult(
 						`Pushed ${sha.slice(0, 7)} to ${p.branch}: ${branchUrl(p.repo, p.branch)}. ` +

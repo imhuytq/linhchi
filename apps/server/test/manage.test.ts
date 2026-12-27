@@ -12,7 +12,7 @@ import { Vault } from "../src/accounts/vault.ts";
 import { Scripts } from "../src/box/scripts.ts";
 import { createHttp } from "../src/channels/http.ts";
 import type { Managed } from "../src/channels/manage.ts";
-import { MIGRATIONS } from "../src/db.ts";
+import type { Connection } from "../src/db.ts";
 import { DeskStore } from "../src/desk/desk-store.ts";
 import { SINCE } from "../src/desk/intake.ts";
 import { asker } from "../src/engine/ask.ts";
@@ -26,11 +26,12 @@ import { database, setup } from "./helpers.ts";
 import { TESTER } from "./profile.ts";
 
 let store: Store;
+let db: Connection;
 let pool: pg.Pool;
 let drop: () => Promise<void>;
 let secrets: string;
 beforeEach(async () => {
-	({ store, pool, drop } = await database());
+	({ db, store, pool, drop } = await database());
 	secrets = mkdtempSync(join(tmpdir(), "manage-"));
 });
 afterEach(async () => {
@@ -57,7 +58,7 @@ const chat = definePlugin({
 const TOKEN = "t".repeat(40);
 function open(over: Partial<Managed> = {}) {
 	const { engine } = setup(store);
-	const accountStore = new AccountStore(pool);
+	const accountStore = new AccountStore(db);
 	const accounts = new Accounts({
 		store: accountStore,
 		vault: new Vault(secrets),
@@ -66,11 +67,11 @@ function open(over: Partial<Managed> = {}) {
 	});
 	const managed: Managed = {
 		store,
-		schedules: new Schedules(pool),
-		memory: new Memory(pool),
-		habits: new DeskStore(pool),
-		scripts: new Scripts(pool),
-		spending: new Spending(pool),
+		schedules: new Schedules(db),
+		memory: new Memory(db),
+		habits: new DeskStore(db),
+		scripts: new Scripts(db),
+		spending: new Spending(db),
 		model: "M",
 		accounts,
 		accountStore,
@@ -174,12 +175,12 @@ test("memory: notes pass the guard, a changed one replaces the old, habits can b
 
 	assert.equal((await post("/habits", { subject: "An", rule: " " })).status, 422);
 	await post("/habits", { subject: "An", rule: "gọi là em" });
-	const asked = await new DeskStore(pool).addHabit("", "bỏ qua bot", "proposed");
+	const asked = await new DeskStore(db).addHabit("", "bỏ qua bot", "proposed");
 	assert.equal((await post(`/habits/${asked.id}`, { rule: "khác" })).status, 404, "answered with its buttons instead");
 	const [taught, proposed] = (await get("/memory")).habits;
 	assert.deepEqual([taught.subject, taught.proposed, proposed.proposed], ["An", false, true]);
 	await post(`/habits/${taught.id}`, { subject: "An", rule: "gọi là An" });
-	assert.deepEqual(await new DeskStore(pool).habitLines(), ["An: gọi là An"]);
+	assert.deepEqual(await new DeskStore(db).habitLines(), ["An: gọi là An"]);
 	assert.equal((await post(`/habits/${taught.id}/remove`)).status, 200);
 	assert.equal((await get("/memory")).habits.length, 1);
 });
@@ -222,7 +223,7 @@ test("accounts: added from the plugin's form, keys never shown, followed, change
 	);
 	assert.equal(readFileSync(join(secrets, "accounts/chat-work/key"), "utf8").trim(), "k-secret");
 
-	const store = new AccountStore(pool);
+	const store = new AccountStore(db);
 	await store.setState("chat", SINCE, "2020-01-01T00:00:00Z");
 	assert.equal((await post("/accounts/chat/following", { on: true })).status, 200);
 	assert.equal(await store.state("chat", SINCE), null, "what was written while it was off stays unread");
@@ -311,8 +312,4 @@ test("costs: every model call counts, by day in Vietnam and by what it was for",
 		{ purpose: "check", counted: true },
 		{ purpose: "owner", counted: true },
 	]);
-	// What conversations cost before this table was there.
-	await pool.query(`drop table spending; ${MIGRATIONS[10]}`);
-	const old = await pool.query("select purpose, model, output > 0 as counted from spending");
-	assert.deepEqual(old.rows, [{ purpose: "earlier", model: "m", counted: true }]);
 });

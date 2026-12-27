@@ -13,6 +13,7 @@ const HEAD = "b".repeat(40);
 const b64 = (text: string) => Buffer.from(text).toString("base64");
 
 let drop: () => Promise<void>;
+let base: Awaited<ReturnType<typeof database>>["db"];
 let pool: Awaited<ReturnType<typeof database>>["pool"];
 let tools: CatalogTool[];
 let inBox: BoxRun;
@@ -58,8 +59,9 @@ beforeEach(async () => {
 		git: new GitHub(fetchFn, github as typeof fetch),
 		branchUrl: (repo: string, branch: string) => `https://github.com/${repo}/tree/${branch}`,
 	} as unknown as CodeHost;
+	base = db.db;
 	pool = db.pool;
-	tools = [...scriptTools(new Scripts(db.pool), box), ...codeTools(db.pool, box, async () => host)];
+	tools = [...scriptTools(new Scripts(db.db), box), ...codeTools(db.db, box, async () => host)];
 	inBox = { code: 0, out: "" };
 });
 afterEach(() => drop());
@@ -183,10 +185,10 @@ test("warns of CI files and secrets, and does not believe what the box says", as
 	changed([{ path: "a.ts", mode: "100644", content: b64("y\n".repeat(9000)) }]);
 	assert.match(await prepare(), /Thẻ này không hiện nội dung thay đổi vì quá dài/);
 	const { rows } = await pool.query("select max(id) as id from pushes");
-	const whole = await longDiff(pool, { tool: "box__push_code", args: rows[0] });
+	const whole = await longDiff(base, { tool: "box__push_code", args: rows[0] });
 	assert.equal(whole!.split("\n").filter((l) => l.startsWith("+")).length, 9000);
-	assert.equal(await longDiff(pool, { tool: "box__push_code", args: { id: 1 } }), undefined, "the card shows it all");
-	assert.equal(await longDiff(pool, { tool: "notion__create", args: rows[0] }), undefined);
+	assert.equal(await longDiff(base, { tool: "box__push_code", args: { id: 1 } }), undefined, "the card shows it all");
+	assert.equal(await longDiff(base, { tool: "notion__create", args: rows[0] }), undefined);
 	changed([]);
 	assert.match(await prepare(), /^LỖI There is nothing to push/);
 	inBox = { code: 1, out: "" };

@@ -4,8 +4,8 @@ import { say } from "../i18n/say.ts";
 import { errorKind } from "../log.ts";
 import { openAccounts, openDatabase } from "../open.ts";
 
-const { pool } = await openDatabase();
-const { accounts, accountStore } = await openAccounts(pool);
+const { db, close } = await openDatabase();
+const { accounts, accountStore } = await openAccounts(db);
 const words = say().cli;
 const id = process.argv[2] ?? "";
 const rows = (await accountStore.all()).filter((r) => {
@@ -30,5 +30,5 @@ try {
 	code = 1;
 }
 await accounts.close();
-await pool.end();
+await close();
 process.exit(code);

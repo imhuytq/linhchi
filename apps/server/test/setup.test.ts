@@ -4,26 +4,28 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import { inspect } from "node:util";
 import type pg from "pg";
-import { lockSingleInstance, MIGRATIONS, migrate } from "../src/db.ts";
+import { type Connection, lockSingleInstance, migrate } from "../src/db.ts";
+import { errorKind } from "../src/log.ts";
 import type { Profile } from "../src/profile.ts";
+import { messages } from "../src/schema.ts";
 import type { Store } from "../src/store.ts";
 import { database } from "./helpers.ts";
 
 let store: Store;
+let db: Connection;
 let pool: pg.Pool;
 let drop: () => Promise<void>;
 let secrets: string;
 beforeEach(async () => {
-	({ store, pool, drop } = await database());
+	({ db, store, pool, drop } = await database());
 	secrets = mkdtempSync(join(tmpdir(), "setup-"));
 });
 afterEach(async () => {
 	rmSync(secrets, { recursive: true });
 	await drop();
 });
-
-const migrationsBefore = (version: number) => MIGRATIONS.slice(0, version - 1);
 
 /** Runs npm run setup as a new owner would, answering line by line. */
 async function run(answers: string[], ...args: string[]): Promise<{ code: number | null; out: string }> {
@@ -119,44 +121,22 @@ test("a file can also list the accounts, whose keys may be there already", async
 	assert.deepEqual(await all(), right, "a second time changes nothing");
 });
 
-test("an older database is brought up to date, not under a running app, and nothing is lost", async () => {
-	const old = migrationsBefore(12);
-	await pool.query("drop schema public cascade; create schema public");
-	await pool.query("create table schema_version (version int primary key)");
-	for (const [i, sql] of old.entries()) {
-		await pool.query(sql);
-		await pool.query("insert into schema_version values ($1)", [i + 1]);
-	}
-	await pool.query(`
-		insert into threads (id, home) values ('00000000-0000-4000-8000-000000000001', 'tg:77:5');
-		insert into inbox (thread_id, source_key, text, origin) values ('00000000-0000-4000-8000-000000000001', 'k', 'x', 'bank');
-		insert into topics (title, about, home) values ('A', '', 'tg:77:5');
-		insert into places (key, channel, kind, handled_ts, latest_ts) values ('C1:9', 'C1', 'channel', '1', '1');
-		insert into items (kind, title, summary, excerpt, asked_by, place_key, place_label, channel, message_ts, card_home, card_ref, waits_on)
-			values ('ops', 'a', 'b', 'c', 'd', 'C1:9', 'e', 'C1', '1', 'tg:77:5', '3', 'huy');
-		insert into settings (key, value) values ('slack_since', '"2026-12-01T00:00:00Z"'), ('slack_skipped', '["ồn"]'), ('watch', '{}');
-		insert into watchers (name, enabled) values ('slack', true) on conflict (name) do update set enabled = true`);
-	const unlock = await lockSingleInstance(pool, () => {});
-	await assert.rejects(migrate(pool), /đang dùng database/);
+test("tables are not made or changed under a running app, and only once", async () => {
+	await pool.query("drop schema public cascade; create schema public; drop schema drizzle cascade");
+	const unlock = await lockSingleInstance(db, () => {});
+	await assert.rejects(migrate(db), /đang dùng database/);
+	await migrate(db, true);
+	await migrate(db);
 	unlock();
-	await migrate(pool);
-	await migrate(pool);
-	const one = async (sql: string) => (await pool.query(sql)).rows;
-	assert.deepEqual(await one("select home from threads union select home from topics"), [{ home: "telegram:77:5" }]);
-	assert.deepEqual(await one("select origin from inbox"), [{ origin: "event:ezbookkeeping" }]);
-	assert.deepEqual(
-		await one(
-			"select i.account, i.waits_on, i.place_key, i.card_home, p.account as at from items i join places p on p.key = i.place_key",
-		),
-		[{ account: "slack", waits_on: "owner", place_key: "slack:C1:9", card_home: "telegram:77:5", at: "slack" }],
-	);
-	assert.deepEqual(await one("select id, settings, following from accounts order by id"), [
-		{ id: "slack", settings: {}, following: true },
-		{ id: "telegram", settings: { owner_id: 77 }, following: false },
-	]);
-	assert.deepEqual(await one("select key, value from account_state order by key"), [
-		{ key: "since", value: "2026-12-01T00:00:00Z" },
-		{ key: "skipped", value: ["ồn"] },
-	]);
-	assert.deepEqual(await one("select key from settings where key like 'slack%' or key = 'watch'"), []);
+	assert.deepEqual(await store.setting("x"), undefined);
+});
+
+test("a query that fails does not repeat what people wrote", async () => {
+	const failed = await store.db
+		.insert(messages)
+		.values({ thread_id: "none", epoch: 0, payload: { role: "user", content: "bí mật", timestamp: 0 } })
+		.catch((error: Error & { code?: string }) => error);
+	assert.ok(failed instanceof Error);
+	assert.equal(errorKind(failed), "error:23503");
+	assert.doesNotMatch(`${inspect(failed)}`, /bí mật/);
 });

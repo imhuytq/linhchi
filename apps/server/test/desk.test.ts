@@ -116,6 +116,7 @@ class FakeInbox implements Inbox {
 let store: Store;
 let desks: DeskStore;
 let drop: () => Promise<void>;
+let base: Awaited<ReturnType<typeof database>>["db"];
 let pool: Awaited<ReturnType<typeof database>>["pool"];
 let board: FakeBoard;
 let slack: FakeInbox;
@@ -146,7 +147,7 @@ const make = () =>
 	new Desk({
 		store,
 		desk: desks,
-		search: new Search(pool),
+		search: new Search(base),
 		board,
 		accounts,
 		inbox: (account) => inboxes[account],
@@ -164,12 +165,13 @@ const make = () =>
 	});
 beforeEach(async () => {
 	const db = await database();
+	base = db.db;
 	({ store, drop, pool } = db);
-	desks = new DeskStore(db.pool);
+	desks = new DeskStore(db.db);
 	board = new FakeBoard();
 	slack = new FakeInbox("Slack");
 	inboxes = { slack };
-	accounts = new AccountStore(db.pool);
+	accounts = new AccountStore(db.db);
 	asked = [];
 	answers = [];
 	merged = undefined;
@@ -682,7 +684,7 @@ test("old work is found again, however it is typed or called, and helps with the
 	slack.say("C1", now, "U3", "<@U1> deploy giúp em", undefined, "channel");
 	answers.push([matter({ kind: "ops", summary: "An nhờ deploy đăng ký" })]);
 	await later(2);
-	const tool = searchTool(new Search(pool), async (i) => `https://slack/${i.id}`);
+	const tool = searchTool(new Search(base), async (i) => `https://slack/${i.id}`);
 	const find = async (args: object) => {
 		const { content } = await tool.execute("1", args as never);
 		return content.map((c) => ("text" in c ? c.text : "")).join("");

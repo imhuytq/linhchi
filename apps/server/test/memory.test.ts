@@ -56,10 +56,10 @@ test("the memory guard decides as the Python one does", () => {
 });
 
 test("notes: guarded, replaced when no longer true, and gone when Minh says so", async () => {
-	const { pool, drop } = await database();
+	const { db, drop } = await database();
 	try {
-		const memory = new Memory(pool);
-		const search = searchTool(new Search(pool));
+		const memory = new Memory(db);
+		const search = searchTool(new Search(db));
 		const run = async (tool: CatalogTool, args: object) => {
 			const { content, isError } = await tool.execute("1", args as never);
 			return `${isError ? "LỖI " : ""}${content.map((c) => ("text" in c ? c.text : "")).join("")}`;
@@ -91,7 +91,7 @@ test("notes: guarded, replaced when no longer true, and gone when Minh says so",
 });
 
 test("old chats: a question with its answer, never the one being answered or a bank notification", async () => {
-	const { pool, store, drop } = await database();
+	const { db, store, drop } = await database();
 	try {
 		const thread = await store.threadAt("t1");
 		const user = (text: string) => ({ role: "user" as const, content: text, timestamp: 1 });
@@ -109,7 +109,7 @@ test("old chats: a question with its answer, never the one being answered or a b
 		await store.append(thread, reply("Đã ghi Phở Thìn", "stop"));
 		await store.newEpoch(thread, []);
 		await receive("3", "Phở Thìn ở đâu nhỉ", "owner");
-		const search = new Search(pool);
+		const search = new Search(db);
 		const find = async (text: string) => (await search.chats({ text, limit: 5 })).rows;
 		assert.deepEqual(
 			(await find("pho thin")).map((c) => [c.question, c.answer]),

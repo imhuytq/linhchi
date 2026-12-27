@@ -5,8 +5,8 @@ import { describe, Schedules } from "../schedules/schedules.ts";
 
 const [command = "list", name = ""] = process.argv.slice(2);
 const id = Number(name.replace(/^L/i, ""));
-const { pool } = await openDatabase();
-const schedules = new Schedules(pool);
+const { db, close } = await openDatabase();
+const schedules = new Schedules(db);
 const commands = {
 	resume: () => schedules.setPaused(id, false),
 	pause: () => schedules.setPaused(id, true),
@@ -21,4 +21,4 @@ if (command !== "list") {
 	}
 }
 for (const s of await schedules.all()) console.log(describe({ ...s, text: `${s.text.slice(0, 80)}…` }));
-await pool.end();
+await close();

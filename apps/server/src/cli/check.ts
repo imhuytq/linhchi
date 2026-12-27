@@ -2,8 +2,8 @@
 import { say } from "../i18n/say.ts";
 import { openAccounts, openDatabase } from "../open.ts";
 
-const { pool } = await openDatabase();
-const { accounts, accountStore } = await openAccounts(pool);
+const { db, close } = await openDatabase();
+const { accounts, accountStore } = await openAccounts(db);
 await accounts.start();
 let ok = true;
 const rows = await accountStore.all();
@@ -19,5 +19,5 @@ for (const { id } of rows) {
 	console.log(`${good ? "✅" : state === "ready" ? "⚠️" : "❌"} ${id}: ${say().accounts.states[state]}${tools}`);
 }
 await accounts.close();
-await pool.end();
+await close();
 process.exit(ok ? 0 : 1);

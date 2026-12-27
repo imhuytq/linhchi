@@ -187,7 +187,7 @@ export function createHttp(
 		kind: a.kind,
 		tool: a.tool,
 		preview: a.preview,
-		longDiff: (await longDiff(store.pool, a)) !== undefined,
+		longDiff: (await longDiff(store.db, a)) !== undefined,
 		at: a.created_at.toISOString(),
 	});
 	api.get("/approvals", async (c) =>
@@ -196,7 +196,7 @@ export function createHttp(
 	api.get("/approvals/:id/diff", async (c) => {
 		const id = c.req.param("id");
 		const approval = UUID.test(id) ? await store.approval(id) : undefined;
-		const diff = approval && (await longDiff(store.pool, approval));
+		const diff = approval && (await longDiff(store.db, approval));
 		return diff === undefined ? c.json({ error: "not_found" }, 404) : c.json({ diff });
 	});
 	api.post("/approvals/:id", async (c) => {

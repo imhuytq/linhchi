@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { createModels, type Message } from "@earendil-works/pi-ai";
 import { type FauxResponseStep, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import pg from "pg";
-import { createPool, migrate } from "../src/db.ts";
+import { type Connection, connect, migrate } from "../src/db.ts";
 import { Engine, type EngineOptions } from "../src/engine/engine.ts";
 import type { ApprovalCard, Channel } from "../src/plugin.ts";
 import { Store } from "../src/store.ts";
@@ -11,8 +11,13 @@ import { type Access, type CatalogTool, textResult } from "../src/tools.ts";
 
 const admin = process.env.TEST_DATABASE_URL ?? "postgres://postgres@127.0.0.1:55433/postgres";
 
-/** A database of its own for one test, dropped afterwards. */
-export async function database(): Promise<{ store: Store; pool: pg.Pool; drop: () => Promise<void> }> {
+/** A database of its own for one test, dropped afterwards. `pool`: to look at it in plain SQL. */
+export async function database(): Promise<{
+	db: Connection;
+	store: Store;
+	pool: pg.Pool;
+	drop: () => Promise<void>;
+}> {
 	const name = `test_${randomBytes(6).toString("hex")}`;
 	const run = async (sql: string) => {
 		const client = new pg.Client(admin);
@@ -23,13 +28,14 @@ export async function database(): Promise<{ store: Store; pool: pg.Pool; drop: (
 	await run(`create database ${name}`);
 	const url = new URL(admin);
 	url.pathname = name;
-	const pool = createPool(url.href);
-	await migrate(pool);
+	const db = connect(url.href);
+	await migrate(db);
 	return {
-		store: new Store(pool),
-		pool,
+		db,
+		store: new Store(db),
+		pool: db.$client,
 		drop: async () => {
-			await pool.end();
+			await db.$client.end();
 			await run(`drop database ${name} with (force)`);
 		},
 	};

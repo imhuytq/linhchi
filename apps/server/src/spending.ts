@@ -1,7 +1,9 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import type pg from "pg";
+import { sql } from "drizzle-orm";
+import type { Db } from "./db.ts";
 import { errorKind, log } from "./log.ts";
 import { me } from "./profile.ts";
+import { spending } from "./schema.ts";
 import { addDays, dayOf } from "./time.ts";
 
 /**
@@ -20,20 +22,19 @@ export interface DaySpent {
 
 /** What each model call cost, by list price. */
 export class Spending {
-	readonly #pool: pg.Pool;
-	constructor(pool: pg.Pool) {
-		this.#pool = pool;
+	readonly #db: Db;
+	constructor(db: Db) {
+		this.#db = db;
 	}
 
 	/** Never rejects: an answer matters more than its price. */
 	async add(purpose: Purpose, { model, usage }: Pick<AssistantMessage, "model" | "usage">): Promise<void> {
 		if (usage.totalTokens === 0) return;
 		try {
-			await this.#pool.query(
-				`insert into spending (purpose, model, input, output, cache_read, cache_write, usd)
-				 values ($1, $2, $3, $4, $5, $6, $7)`,
-				[purpose, model, usage.input, usage.output, usage.cacheRead, usage.cacheWrite, usage.cost.total],
-			);
+			await this.#db.insert(spending).values({
+				...{ purpose, model, input: usage.input, output: usage.output },
+				...{ cache_read: usage.cacheRead, cache_write: usage.cacheWrite, usd: usage.cost.total },
+			});
 		} catch (error) {
 			log("spending.failed", { error: errorKind(error) });
 		}
@@ -46,11 +47,10 @@ export class Spending {
 			const day = addDays(dayOf(now), -i);
 			days.set(day, { day, usd: 0, calls: 0, by: {} });
 		}
-		const { rows } = await this.#pool.query(
-			`select to_char(at at time zone $2, 'YYYY-MM-DD') as day, purpose, count(*)::int as calls, sum(usd) as usd
-			 from spending where at >= $1::date::timestamp at time zone $2 group by 1, 2`,
-			[days.keys().next().value, me().timeZone],
-		);
+		const zone = me().timeZone;
+		const { rows } = await this.#db.execute<{ day: string; purpose: string; calls: number; usd: number }>(sql`
+			select to_char(at at time zone ${zone}, 'YYYY-MM-DD') as day, purpose, count(*)::int as calls, sum(usd) as usd
+			from spending where at >= ${days.keys().next().value}::date::timestamp at time zone ${zone} group by 1, 2`);
 		for (const { day, purpose, calls, usd } of rows) {
 			const spent = days.get(day);
 			if (!spent) continue;

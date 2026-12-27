@@ -5,7 +5,7 @@ import { habitLine } from "../desk/habits.ts";
 import { say } from "../i18n/say.ts";
 import { openAccounts, openDatabase } from "../open.ts";
 
-const { pool } = await openDatabase();
+const { db, close } = await openDatabase();
 const text = say().cli;
 const [command = "status", ...words] = process.argv.slice(2);
 if (!["status", "habits", "listen"].includes(command)) {
@@ -16,7 +16,7 @@ if (command === "listen") await listen(words[0] ?? "");
 
 /** Shows for five minutes which kinds of messages the service tells about, never what they say. */
 async function listen(id: string): Promise<never> {
-	const { accounts } = await openAccounts(pool);
+	const { accounts } = await openAccounts(db);
 	await accounts.start();
 	const live = accounts.having("inbox").find(([account]) => account === id)?.[1].live;
 	if (!live) {
@@ -40,7 +40,7 @@ async function listen(id: string): Promise<never> {
 	});
 	return new Promise(() => {});
 }
-const desk = new DeskStore(pool);
+const desk = new DeskStore(db);
 if (command === "habits") {
 	// Proposals only: the app asks the owner about each of them.
 	const file = words.join(" ");
@@ -52,7 +52,7 @@ if (command === "habits") {
 		if (rule && !known.has(habitLine({ subject, rule }))) await desk.addHabit(subject, rule, "proposed");
 	}
 	for (const h of await desk.habits()) console.log(`[${h.id}] ${habitLine(h)} (${text.habitStates[h.state]})`);
-	await pool.end();
+	await close();
 	process.exit(0);
 }
 
@@ -61,4 +61,4 @@ const topics = await desk.workTopics(100);
 console.log(text.topics(topics.map((t) => t.title).join("; ") || say().none));
 console.log(text.waiting(open.length));
 for (const i of open) console.log(`  R${i.id} ${i.summary} (${i.asked_by}, ${i.place_label})`);
-await pool.end();
+await close();

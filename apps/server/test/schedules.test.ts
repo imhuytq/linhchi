@@ -11,7 +11,7 @@ let schedules: Schedules;
 beforeEach(async () => {
 	const db = await database();
 	({ store, drop } = db);
-	schedules = new Schedules(db.pool);
+	schedules = new Schedules(db.db);
 	await schedules.seed();
 });
 afterEach(() => drop());
