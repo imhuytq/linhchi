@@ -59,6 +59,8 @@ export const threads = sqliteTable(
 		halted: flag().notNull().default(false),
 		/** Restarts in a row that found this thread unfinished. */
 		resumes: integer().notNull().default(0),
+		/** When the owner last looked at it on a screen, or wrote in it. */
+		seen_at: time(),
 		created_at: now(),
 	},
 	(t) => [unique("threads_home_key").on(t.home)],
@@ -178,20 +180,47 @@ export const accountState = sqliteTable(
 
 // What others want from the owner
 
-/** A piece of work. */
+const TOPICS_STATE = ["idea", "proposed", "refused", "open", "closed"] as const;
+/**
+ * What the screens call a channel: a conversation of its own with the requests about one matter. idea: something others
+ * keep writing about that has no channel; it is counted, then proposed to the owner, who makes a channel of it or not.
+ * What belongs to no channel is shown in the main conversation.
+ */
 export const topics = sqliteTable(
 	"topics",
 	{
 		id: id(),
-		/** For the few that are always there. */
-		fixed: text({ enum: ["review", "ops", "question", "habits"] }),
 		title: text().notNull(),
+		/** What belongs in it, in one sentence. New messages are filed by this. */
 		about: text().notNull().default(""),
-		home: text(),
-		closed: flag().notNull().default(false),
+		state: text({ enum: TOPICS_STATE }).notNull().default("open"),
+		/** Only a channel has one. */
+		thread_id: text(),
+		/** How often an idea came up. */
+		mentions: integer().notNull().default(0),
+		/** The card that proposes it. */
+		card_home: text(),
+		card_ref: text(),
 		active_at: now(),
 	},
-	(t) => [unique("topics_fixed_key").on(t.fixed), unique("topics_home_key").on(t.home)],
+	(t) => [
+		foreignKey({ name: "topics_thread_id_fkey", columns: [t.thread_id], foreignColumns: [threads.id] }),
+		unique("topics_thread_id_key").on(t.thread_id),
+		oneOf("topics_state_check", t.state, TOPICS_STATE),
+		check("topics_thread_check", sql`(${t.thread_id} is not null) = (${t.state} in ('open', 'closed'))`),
+	],
+);
+
+/** Cards of channels that are shown in the main conversation too, so that everything that waits is in one place. */
+export const copies = sqliteTable(
+	"copies",
+	{
+		/** What it shows, such as item:12, draft:3 or approval: and its id. */
+		key: text().primaryKey(),
+		home: text().notNull(),
+		ref: text().notNull(),
+	},
+	(t) => [index("copies_place").on(t.home, t.ref)],
 );
 
 /** Pull requests, issues and the like that belong to a topic. */
@@ -221,7 +250,8 @@ export const places = sqliteTable(
 	],
 );
 
-const ITEMS_KIND = ["review", "ops", "question", "note"] as const;
+/** review: a pull request to look at, which code hosts can tell the end of. */
+const ITEMS_KIND = ["request", "review", "note"] as const;
 const ITEMS_STATE = ["open", "done", "dropped"] as const;
 const ITEMS_WAITS_ON = ["owner", "them"] as const;
 /** A request, or a note about something said. */
@@ -229,6 +259,7 @@ export const items = sqliteTable(
 	"items",
 	{
 		id: id(),
+		/** null: in the main conversation, as is everything of a topic that is no channel yet. */
 		topic_id: integer(),
 		kind: text({ enum: ITEMS_KIND }).notNull(),
 		title: text().notNull(),
@@ -256,6 +287,7 @@ export const items = sqliteTable(
 		/** Why the assistant thinks this is what was meant. */
 		basis: text().notNull().default(""),
 		unclear: flag().notNull().default(false),
+		/** What the owner would write back: a question while it is unclear, otherwise that it is done. */
 		ask_back: text().notNull().default(""),
 		/** The pull request in one line; "" until it was looked up. */
 		detail: text().notNull().default(""),

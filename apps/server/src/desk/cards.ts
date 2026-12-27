@@ -1,19 +1,22 @@
 import type { CodeHosts } from "../accounts/code-hosts.ts";
+import type { Shown } from "../copies.ts";
 import { say } from "../i18n/say.ts";
 import { errorKind, log } from "../log.ts";
 import { outcomeOf } from "../memory/search.ts";
 import { type Board, type BoardCard, HomeGone, type Inbox } from "../plugin.ts";
 import { pullsOf, refUrl } from "../refs.ts";
 import { when } from "../time.ts";
-import type { DeskStore, Item, Topic } from "./desk-store.ts";
-import { askAgain, askBots } from "./replies.ts";
+import { type DeskStore, type Item, MAIN, type Topic } from "./desk-store.ts";
+import { reviewAgain } from "./replies.ts";
 import { isWorkTime } from "./worktime.ts";
 
 const MINUTE = 60_000;
 /** More new requests than this at once, as after a night with the computer off, make one sound together. */
 const FEW = 3;
 
-const ICONS = { review: "🔎", ops: "🚀", question: "💬", note: "📝" };
+const ICONS = { review: "🔎", request: "💬", note: "📝" };
+/** A button carries the text it will offer; more of it would not fit. */
+const SHORT = 24;
 
 export function waited(since: Date, now: Date): string {
 	const minutes = Math.max(1, Math.round((now.getTime() - since.getTime()) / MINUTE));
@@ -28,15 +31,17 @@ function rows<T>(all: T[], size: number): T[][] {
 
 export interface CardsOptions {
 	desk: DeskStore;
-	/** `hasBoard`: false while no channel has topics. Requests are then only on the web. */
+	/** `hasBoard`: false while no chat app has topics. Requests are then only on the web. */
 	board: Board & { readonly hasBoard: boolean };
+	/** Where the main conversation is shown; null when that is only on the web. */
+	mainHome(): Promise<string | null>;
 	inbox(account: string): Inbox | undefined;
 	code: Pick<CodeHosts, "for">;
 	/** Tells the owner something where notices go. */
 	notify(text: string): Promise<void>;
 }
 
-/** What the owner sees of the requests: one card each, in the topic of the work it belongs to. */
+/** What the owner sees of the requests: one card each, in its channel and in the main conversation. */
 export class Cards {
 	readonly #o: CardsOptions;
 	readonly #desk: DeskStore;
@@ -89,13 +94,18 @@ export class Cards {
 				text: item.kind === "note" ? lines.join("\n") : `${lines.join("\n")}\n\n${closing(item)}`,
 				links,
 			};
-		if (item.topic_id === null)
-			return { text: `${lines.join("\n")}\n\n${words.whichTopic}`, links, buttons: await this.choices(item) };
-		if (item.kind === "note") return { text: lines.join("\n"), links };
+		const unsure = item.candidates.length > 0;
+		if (item.kind === "note")
+			return {
+				text: [...lines, ...(unsure ? [`\n${words.whichTopic}`] : [])].join("\n"),
+				links,
+				...(unsure ? { buttons: await this.choices(item) } : {}),
+			};
 		const reviews = this.#desk.openReviews(item.id);
 		const status = [
 			...reviews.map((r) => `\n${words.reviewing(r.ref.split("#")[1]!)}`),
 			...(item.waits_on === "them" ? [`\n${words.waitsOn(item.asked_by)}`] : []),
+			...(unsure ? [`\n${words.whichTopic}`] : []),
 		];
 		const next = await this.#nextSteps(
 			item,
@@ -105,6 +115,7 @@ export class Cards {
 			text: `R${item.id}. ${[...lines, ...status].join("\n")}`,
 			links,
 			buttons: [
+				...(unsure ? this.#likely(item).map((b) => [b]) : []),
 				...next.map((b) => [b]),
 				[
 					{ label: words.doneButton, data: `item:done:${item.id}` },
@@ -119,28 +130,32 @@ export class Cards {
 		};
 	}
 
-	/** What the owner usually does with a request like this. */
+	/** What the owner may do next with a request like this. */
 	async #nextSteps(item: Item, underReview: string[]): Promise<{ label: string; data: string }[]> {
 		const words = say().cards;
 		if (item.unclear) return item.ask_back ? [{ label: words.askBack, data: `item:ask:${item.id}` }] : [];
-		if (item.kind === "ops") return [{ label: words.approved, data: `item:approved:${item.id}` }];
-		if (item.kind !== "review" || !askBots()) return [];
+		const reply = item.ask_back.length > SHORT ? `${item.ask_back.slice(0, SHORT)}…` : item.ask_back;
+		const answer = reply ? [{ label: words.answer(reply.toWellFormed()), data: `item:answer:${item.id}` }] : [];
+		if (item.kind !== "review") return answer;
 		const refs = pullsOf(item.refs).slice(0, 3);
 		const steps = await Promise.all(
 			refs.map(async (ref, i) => {
 				if (underReview.includes(ref)) return [];
+				// Without its host nobody can be asked there.
+				const ask = (await this.#o.code.for(ref).catch(() => undefined))?.askReview;
+				if (!ask) return [];
 				const again = this.#desk.lastReview(item.id, ref)?.state === "done";
 				const which = refs.length > 1 ? ` (#${ref.split("#")[1]})` : "";
 				// The label is what will be written, word for word.
 				return [
 					{
-						label: `🤖 ${again ? askAgain() : askBots()}${which}`,
+						label: `🤖 ${again ? reviewAgain(ask) : ask}${which}`,
 						data: `item:${again ? "again" : "bots"}:${item.id}:${i}`,
 					},
 				];
 			}),
 		);
-		return steps.flat();
+		return [...steps.flat(), ...answer];
 	}
 
 	/** Looks up the pull requests of an item once. The card does without when its host cannot be asked. */
@@ -159,30 +174,53 @@ export class Cards {
 		}
 	}
 
-	/** One button per topic this item could go to. */
+	#to(item: Item, topic: Pick<Topic, "id" | "title">) {
+		return { label: topic.title, data: `item:to:${item.id}:${topic.id}` };
+	}
+
+	/** The channels that the assistant could not choose between. */
+	#likely(item: Item) {
+		return item.candidates
+			.flatMap((id) => this.#desk.topic(id) ?? [])
+			.filter((t) => t.state === "open")
+			.map((t) => this.#to(item, t));
+	}
+
+	/** One button per channel this item could go to. */
 	async choices(item: Item): Promise<NonNullable<BoardCard["buttons"]>> {
-		const work = this.#desk.workTopics();
-		const candidates = await Promise.all(item.candidates.map((id) => this.#desk.topic(id)));
-		const likely = candidates
-			.flatMap((t) => (t && !t.closed ? [t] : []))
-			.sort((a, b) => b.active_at.getTime() - a.active_at.getTime() || b.id - a.id);
-		const others = item.topic_id === null ? [] : work.filter((t) => t.id !== item.topic_id).slice(0, 10);
-		const fixed = item.kind === "note" ? [] : [this.#desk.fixedTopic(item.kind)].filter((t) => t.id !== item.topic_id);
+		const words = say().cards;
+		const likely = this.#likely(item);
+		const others = this.#desk
+			.openTopics(12)
+			.filter((t) => t.id !== item.topic_id)
+			.map((t) => this.#to(item, t))
+			.filter((b) => !likely.some((l) => l.data === b.data));
+		const inChannel = this.#desk.isInChannel(item.topic_id);
 		return [
-			...[...likely, ...others, ...fixed].map((t) => [{ label: t.title, data: `item:to:${item.id}:${t.id}` }]),
-			[{ label: say().cards.newTopic, data: `item:to:${item.id}:new` }],
+			...[...likely, ...others].map((b) => [b]),
+			...(inChannel ? [[this.#to(item, { id: MAIN, title: say().everything })]] : []),
+			[{ label: words.newTopic, data: `item:to:${item.id}:new` }],
 			[
-				item.topic_id === null
-					? { label: say().cards.drop, data: `item:drop:${item.id}` }
-					: { label: say().cards.back, data: `item:back:${item.id}` },
+				item.kind === "note"
+					? { label: words.drop, data: `item:drop:${item.id}` }
+					: { label: words.back, data: `item:back:${item.id}` },
 			],
 		];
 	}
 
-	/** Shows the card as it is now. */
+	/** Shows the card as it is now, wherever it is. */
 	async refresh(item: Item, card?: BoardCard): Promise<void> {
-		if (item.card_ref)
-			await this.edit(item.card_home, item.card_ref, card ?? (await this.card(await this.#withDetail(item))));
+		const copy = this.#desk.copies.get(`item:${item.id}`);
+		if (!item.card_ref && !copy) return;
+		const now = card ?? (await this.card(await this.#withDetail(item)));
+		await this.edit(item.card_home, item.card_ref, now);
+		if (copy) await this.edit(copy.home, copy.ref, this.#asCopy(item.topic_id, now));
+	}
+
+	/** Says which channel it is from. */
+	#asCopy(topicId: number | null, card: BoardCard): BoardCard {
+		const topic = topicId === null ? undefined : this.#desk.topic(topicId);
+		return topic?.thread_id ? { ...card, text: `📁 ${topic.title}\n${card.text}` } : card;
 	}
 
 	/** A card is only a view: failing to change it loses nothing. */
@@ -196,13 +234,18 @@ export class Cards {
 	}
 
 	/**
-	 * Posts in a topic, which is created when first needed or when the owner deleted it. One at a time, so only one is.
-	 * Undefined without a board.
+	 * Posts in a channel, whose place in the chat app is made when first needed or when the owner deleted it, or else in
+	 * the main conversation. One at a time, so only one is made. Undefined when no chat app can show it.
 	 */
-	post(topic: Topic, card: BoardCard, silent: boolean): Promise<{ home: string; ref: string } | undefined> {
+	post(topicId: number | null, card: BoardCard, silent: boolean): Promise<Shown | undefined> {
 		if (!this.#o.board.hasBoard) return Promise.resolve(undefined);
 		const post = this.#posting.then(async () => {
-			let home = this.#desk.topic(topic.id)?.home ?? null;
+			const topic = topicId === null ? undefined : this.#desk.topic(topicId);
+			if (topic?.state !== "open") {
+				const main = await this.#o.mainHome();
+				return main ? { home: main, ref: await this.#o.board.post(main, card, silent) } : undefined;
+			}
+			let home = this.#desk.homeOf(topic.id);
 			for (let fresh = false; ; fresh = true) {
 				if (!home) {
 					home = await this.#o.board.createTopic(topic.title);
@@ -220,6 +263,19 @@ export class Cards {
 		return post;
 	}
 
+	/** Shows a card of a channel in the main conversation too, without a sound: it made one in its channel. */
+	async copy(key: string, topicId: number | null, shown: Shown | undefined, card: BoardCard): Promise<void> {
+		if (!shown || !this.#desk.isInChannel(topicId)) return;
+		const now = this.#asCopy(topicId, card);
+		const old = this.#desk.copies.get(key);
+		if (old) return this.edit(old.home, old.ref, now);
+		const copy = await this.post(null, now, true).catch((error) => {
+			log("desk.copy_failed", { error: errorKind(error) }); // the card itself is there
+			return undefined;
+		});
+		if (copy && copy.home !== shown.home) this.#desk.copies.set(key, copy);
+	}
+
 	/** Posts cards that are not on the board yet. One round at a time, so none is posted twice. */
 	show(now: Date): Promise<void> {
 		const round = this.#showing.then(async () => {
@@ -230,14 +286,11 @@ export class Cards {
 			let failures = 0;
 			for (const item of items) {
 				try {
-					const topic = item.topic_id === null ? undefined : this.#desk.topic(item.topic_id);
-					const shown = await this.post(
-						topic ?? this.#desk.fixedTopic("question"),
-						await this.card(await this.#withDetail(item)),
-						together || !sounding.includes(item),
-					);
+					const card = await this.card(await this.#withDetail(item));
+					const shown = await this.post(item.topic_id, card, together || !sounding.includes(item));
 					if (shown) this.#desk.setCard(item.id, shown.home, shown.ref);
-					if (item.kind === "note" && topic) this.#desk.closeItem(item.id, "done", say().cards.filed);
+					if (item.kind !== "note") await this.copy(`item:${item.id}`, item.topic_id, shown, card);
+					else if (item.candidates.length === 0) this.#desk.closeItem(item.id, "done", say().cards.filed);
 					if (shown && sounding.includes(item)) told.push(item);
 				} catch (error) {
 					log("desk.post_failed", { error: errorKind(error) }); // stays unshown, so the next round tries again
@@ -245,26 +298,52 @@ export class Cards {
 				}
 			}
 			if (together && told.length > 0) await this.summarise(told, now);
+			await this.#propose(now);
 		});
 		this.#showing = round.catch(() => {});
 		return round;
 	}
 
-	/** One message with a sound about several requests. */
+	/** Asks whether a matter that keeps coming up should get a channel. On the web the question is there already. */
+	async #propose(now: Date): Promise<void> {
+		for (const idea of this.#desk.proposals()) {
+			if (idea.card_ref) continue;
+			const shown = await this.post(null, this.proposal(idea), !isWorkTime(now));
+			if (shown) this.#desk.setTopicCard(idea.id, shown.home, shown.ref);
+		}
+	}
+
+	proposal(idea: Topic): BoardCard {
+		const words = say().cards;
+		const text = `💡 ${words.propose(idea.title, idea.mentions)}${idea.about ? `\n${idea.about}` : ""}`;
+		if (idea.state === "open") return { text: `${text}\n\n${words.made}` };
+		if (idea.state === "refused") return { text: `${text}\n\n${words.notMade}` };
+		return {
+			text,
+			buttons: [
+				[
+					{ label: words.make, data: `topic:make:${idea.id}` },
+					{ label: words.dontMake, data: `topic:no:${idea.id}` },
+				],
+			],
+		};
+	}
+
+	/** One message with a sound about several requests: in their channel, or in the main conversation when there are more. */
 	async summarise(waiting: Item[], now: Date): Promise<void> {
 		const words = say().cards;
 		const topics = new Set(waiting.map((i) => i.topic_id));
 		const only = topics.size === 1 ? waiting[0]!.topic_id : null;
-		const topic = (only && this.#desk.topic(only)) || this.#desk.fixedTopic("question");
 		const shown = waiting.slice(0, 20);
 		const text = shown.map(
 			(i) => `R${i.id}. ${ICONS[i.kind]} ${i.summary}\n${words.waitingLine(i.asked_by, waited(i.created_at, now))}`,
 		);
-		if (!this.#o.board.hasBoard) return this.#o.notify(`${words.waiting(waiting.length)}\n\n${text.join("\n\n")}`);
+		const inChat = this.#o.board.hasBoard && (only !== null || (await this.#o.mainHome()));
+		if (!inChat) return this.#o.notify(`${words.waiting(waiting.length)}\n\n${text.join("\n\n")}`);
 		const more = waiting.length > shown.length ? `\n\n${words.more(waiting.length - shown.length)}` : "";
 		const single = shown.length === 1 ? shown[0] : undefined;
 		await this.post(
-			topic,
+			only,
 			{
 				text: `${words.waiting(waiting.length)}\n\n${text.join("\n\n")}${more}`,
 				...(single ? { links: await this.links(single) } : {}),

@@ -57,7 +57,7 @@ if (command === "habits") {
 }
 
 const open = desk.openRequests();
-const topics = desk.workTopics(100);
+const topics = desk.openTopics();
 console.log(text.topics(topics.map((t) => t.title).join("; ") || say().none));
 console.log(text.waiting(open.length));
 for (const i of open) console.log(`  R${i.id} ${i.summary} (${i.asked_by}, ${i.place_label})`);

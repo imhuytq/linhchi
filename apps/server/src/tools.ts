@@ -19,6 +19,8 @@ export interface CatalogTool extends AgentTool<any> {
 	account?: string;
 	/** Only when the owner asks for it in person. */
 	ownerOnly?: boolean;
+	/** Only shows the owner something, so work that they did not start may use it too. */
+	anytime?: boolean;
 	/** Text of the approval card, instead of the plain list of arguments. Throws Refusal for a call that must not run. */
 	preview?: (args: Record<string, unknown>) => Promise<string>;
 }
@@ -26,6 +28,7 @@ export interface CatalogTool extends AgentTool<any> {
 export function mayUse(origin: Origin, tool: CatalogTool): boolean {
 	if (origin === "owner") return true;
 	if (tool.ownerOnly) return false;
+	if (tool.anytime) return true;
 	if (origin === "schedule") return tool.access === "read";
 	return tool.name === "find_tools" || (tool.account !== undefined && origin === `event:${tool.account}`);
 }

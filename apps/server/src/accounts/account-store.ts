@@ -1,7 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import type { Db } from "../db.ts";
-import { accountState, accounts, cleanJson, drafts, habits, items, NOW, threads, topics } from "../schema.ts";
+import { accountState, accounts, cleanJson, copies, drafts, habits, items, NOW, threads, topics } from "../schema.ts";
 
 /** What the owner decided for one tool. ask: approval each time. read: it only looks, so it may run by itself. */
 export type ToolChoice = "off" | "ask" | "read";
@@ -53,8 +53,9 @@ export class AccountStore {
 			if (tx.delete(accounts).where(eq(accounts.id, id)).run().changes === 0) return false;
 			tx.delete(accountState).where(eq(accountState.account, id)).run();
 			const isThere = (home: SQLiteColumn) => sql`substr(${home}, 1, ${id.length + 1}) = ${`${id}:`}`;
-			for (const table of [threads, topics]) tx.update(table).set({ home: null }).where(isThere(table.home)).run();
-			for (const table of [items, drafts, habits])
+			tx.update(threads).set({ home: null }).where(isThere(threads.home)).run();
+			tx.delete(copies).where(isThere(copies.home)).run();
+			for (const table of [items, drafts, habits, topics])
 				tx.update(table).set({ card_home: null, card_ref: null }).where(isThere(table.card_home)).run();
 			return true;
 		});

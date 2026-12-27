@@ -26,12 +26,8 @@ import { putInBox, Skills, skillTool } from "./skills.ts";
 import { type Purpose, Spending } from "./spending.ts";
 import type { Store } from "./store.ts";
 
-/** The conversation that the owner chose for notices. */
-const NOTICES = "notice_thread";
-/** Where they go otherwise: the first channel, also while it is closed for a moment. */
-const NOTICE_HOME = "notice_home";
-/** And without any channel: a conversation that is only on the web. */
-const NOTICES_ON_WEB = "notice_thread_web";
+/** The conversation where everything comes together. Chosen once, so that its history stays in one place. */
+const MAIN = "main_thread";
 
 export interface App {
 	engine: Engine;
@@ -40,8 +36,8 @@ export interface App {
 	desk: Desk;
 	/** What the owner can look at and change on the web. */
 	managed: Managed;
-	/** The one conversation for events, scheduled reports and alerts. */
-	noticeThread(): Promise<string>;
+	/** The conversation for everything that has no channel: events, scheduled reports, alerts, and talk. */
+	mainThread(): Promise<string>;
 	/** Calls `listener` when an account was opened, closed or changed; returns a function that ends it. */
 	onAccounts(listener: () => void): () => void;
 	start(): Promise<void>;
@@ -58,13 +54,7 @@ export async function createApp({ db, store, unlock }: Database, terminal?: Chan
 
 	const listeners = new Set<() => void>();
 	const { accounts, accountStore } = await openAccounts(db, {
-		assistant: (id) =>
-			assistantFor(
-				id,
-				() => engine,
-				() => desk,
-				(threadId) => store.setSetting(NOTICES, threadId),
-			),
+		assistant: (id) => assistantFor(id, () => ({ engine, desk, channels, mainThread })),
 		changed: () => {
 			for (const listener of listeners) listener();
 		},
@@ -83,23 +73,30 @@ export async function createApp({ db, store, unlock }: Database, terminal?: Chan
 	const spending = new Spending(db);
 	const askFor = (purpose: Purpose) => asker(models, model, apiKey, (answer) => spending.add(purpose, answer));
 
-	const noticeThread = async (): Promise<string> => {
-		const chosen = await store.setting<string>(NOTICES);
-		if (chosen) return chosen;
-		const known = await store.setting<string>(NOTICE_HOME);
+	/** Whether the account that shows a conversation is still there, open or not. */
+	const isKept = async (home: string) => (await accountStore.get(home.split(":")[0]!)) !== undefined;
+	const findMain = async (): Promise<string> => {
 		const { home } = channels;
-		if (home && home !== known && !terminal) await store.setSetting(NOTICE_HOME, home);
-		// A channel that is only closed for a moment still gets them, later.
-		const still = known && (await accountStore.get(known.split(":")[0]!))?.enabled ? known : undefined;
-		const place = home ?? still;
-		if (place) return engine.threadAt(place);
-		const onWeb = await store.setting<string>(NOTICES_ON_WEB);
-		if (onWeb) return onWeb;
-		const made = await store.createThread(say().notices);
-		await store.setSetting(NOTICES_ON_WEB, made);
-		return made;
+		if (terminal) return engine.threadAt(home!);
+		let id = await store.setting<string>(MAIN);
+		if (!id) {
+			id = await store.createThread(null);
+			await store.setSetting(MAIN, id);
+		}
+		// The chat app that was connected first shows it, until its account is removed.
+		const shownAt = home && (await store.thread(id))?.home;
+		if (home && shownAt !== home && !(shownAt && (await isKept(shownAt)))) await store.setHome(id, home);
+		return id;
 	};
-	const notify = async (text: string) => engine.notify(await noticeThread(), text);
+	let finding: Promise<string> | undefined;
+	/** One at a time, so that there is never a second one. */
+	const mainThread = (): Promise<string> => {
+		finding ??= findMain().finally(() => {
+			finding = undefined;
+		});
+		return finding;
+	};
+	const notify = async (text: string) => engine.notify(await mainThread(), text);
 
 	const desk: Desk = new Desk({
 		store,
@@ -117,7 +114,8 @@ export async function createApp({ db, store, unlock }: Database, terminal?: Chan
 		},
 		code,
 		classify: askFor("requests"),
-		notify,
+		mainThread,
+		notify: (thread, text) => engine.notify(thread, text),
 	});
 	const box = new Box();
 	const skills = new Skills(config.skillsPath);
@@ -126,27 +124,34 @@ export async function createApp({ db, store, unlock }: Database, terminal?: Chan
 	const codeInBox = codeTools(db, box, (repo) => code.for(repo));
 	const catalog = () => [...accounts.tools(), ...scriptsInBox, ...(code.any ? codeInBox : [])];
 	const probes = new Probes({ schedules, catalog, ask: askFor("check"), notify });
-	const always = [searchTool(search, (item) => desk.link(item)), ...memory.tools(), scheduleTool(schedules, probes)];
-	const readSkill = skillTool(skills);
 	const deskTools = desk.tools();
+	const always = [
+		searchTool(search, (item) => desk.link(item)),
+		...memory.tools(),
+		scheduleTool(schedules, probes),
+		...deskTools.always,
+	];
+	const readSkill = skillTool(skills);
 	const reads = () => accounts.having("inbox").length > 0;
 	const engine: Engine = new Engine({
 		store,
 		channel: channels,
+		mainHome: async () => (await store.thread(await mainThread()))?.home ?? null,
 		model,
 		streamFn: (m, context, options) => models.streamSimple(m, context, { ...options, apiKey }),
 		persona: () =>
 			persona({ guides: accounts.guides(), requests: reads(), code: code.any, skills: skills.list().skills }),
 		coreTools: () => [
 			...always,
-			...(reads() ? deskTools : []),
+			...(reads() ? deskTools.reads : []),
 			...(skills.list().skills.length > 0 ? [readSkill] : []),
 		],
 		catalog,
 		notes: () => memory.forConversation(),
 		spent: (purpose, answer) => spending.add(purpose, answer),
-		brief: (thread) =>
-			desk.brief(thread).catch((error) => {
+		channels: () => desk.list(),
+		brief: (thread, text) =>
+			desk.brief(thread, text).catch((error) => {
 				log("desk.brief_failed", { error: errorKind(error) });
 				return "";
 			}),
@@ -156,7 +161,7 @@ export async function createApp({ db, store, unlock }: Database, terminal?: Chan
 	const following = new Following({ store: accountStore, open: () => accounts.open(), desk, notify });
 	const scheduler = new Scheduler(schedules, async (key, s) => {
 		if (s.check_tool) return probes.run(s);
-		const thread = await noticeThread();
+		const thread = await mainThread();
 		// Told by code: the list is worded by others and has no place in a prompt.
 		const open = s.with_requests ? await desk.openList() : "";
 		if (open) await engine.notify(thread, say().schedules.waiting(open));
@@ -181,7 +186,7 @@ export async function createApp({ db, store, unlock }: Database, terminal?: Chan
 			accountStore,
 			model: model.name,
 		},
-		noticeThread,
+		mainThread,
 		onAccounts(listener) {
 			listeners.add(listener);
 			return () => listeners.delete(listener);

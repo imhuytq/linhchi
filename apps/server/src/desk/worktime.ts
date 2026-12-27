@@ -4,7 +4,13 @@ import type { ItemKind } from "./triage.ts";
 
 const HOUR = 3600_000;
 
-/** `at`, or the next moment the owner may be disturbed: on their working days, in their working hours. */
+/** Whether the owner set no limits. */
+const isAlways = () => {
+	const { workdays, opens, closes } = me();
+	return workdays.length === 7 && opens === "00:00" && closes === "24:00";
+};
+
+/** `at`, or the next moment the owner may be disturbed: on the days and in the hours they chose. */
 export function workTime(at: Date): Date {
 	const { workdays, opens, closes } = me();
 	const now = local(at);
@@ -16,22 +22,17 @@ export function workTime(at: Date): Date {
 }
 export const isWorkTime = (at: Date) => workTime(at).getTime() === at.getTime();
 
-const FIRST: Record<ItemKind, number> = { ops: HOUR / 2, review: HOUR, question: HOUR / 2, note: 0 };
 export const MAX_REMINDERS = 2;
 
-/** When to remind the owner of a request for the first time. What is urgent does not wait for the office to open. */
+/** When to remind the owner of a request for the first time. What is urgent does not wait for their hours. */
 export function firstReminder(kind: ItemKind, urgent: boolean, askedAt: Date): Date | null {
 	if (kind === "note") return null;
-	const at = new Date(askedAt.getTime() + FIRST[kind]);
-	return urgent ? at : workTime(at);
+	return urgent ? new Date(askedAt.getTime() + HOUR / 2) : workTime(new Date(askedAt.getTime() + HOUR));
 }
 
-/** The one after `count` reminders, or null: from then on only the morning report lists it. */
-export function nextReminder(kind: ItemKind, urgent: boolean, count: number, now: Date): Date | null {
+/** The one after `count` reminders, or null: from then on only the list of what waits has it. */
+export function nextReminder(urgent: boolean, count: number, now: Date): Date | null {
 	if (count >= MAX_REMINDERS) return null;
-	if (kind === "ops") {
-		const at = new Date(now.getTime() + 2 * HOUR);
-		return urgent ? at : workTime(at);
-	}
-	return workTime(moment(addDays(local(now).day, 1), me().opens));
+	if (urgent) return new Date(now.getTime() + 2 * HOUR);
+	return workTime(moment(addDays(local(now).day, 1), isAlways() ? "09:00" : me().opens));
 }

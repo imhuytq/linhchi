@@ -15,7 +15,7 @@ const ADA: Profile = {
 	...TESTER,
 	...{ assistant: "Max", owner: "Ada", language: "en", timeZone: "America/New_York" },
 	...{ workdays: [0, 1, 2, 3, 4], opens: "10:00", closes: "16:00" },
-	...{ reviewBots: "", about: "Teaches maths." },
+	...{ about: "Teaches maths." },
 };
 afterEach(() => setProfile(TESTER));
 
@@ -31,7 +31,7 @@ test("takes only what can be used, and names the field that cannot", () => {
 		timeZone: ["Mars/Base", "", 7],
 		workdays: [[], [7], "1"],
 		opens: ["9:00", "24:00"],
-		closes: ["08:00", "x"],
+		closes: ["00:00", "24:01", "x"],
 		about: ["a".repeat(4001)],
 	}))
 		for (const value of values)
@@ -72,7 +72,8 @@ test("the model hears of this owner only, and of what is connected", () => {
 	assert.match(bare, /^You are Max, the personal assistant of Ada .*Write to the owner in English\./);
 	assert.match(bare, /Teaches maths\./);
 	assert.match(bare, /America\/New_York/);
-	for (const text of [bare, triagePrompt("Chat")]) assert.doesNotMatch(text, /Minh|Linh Chi|Vietnam|\bem\b|undefined/);
+	for (const text of [bare, triagePrompt("Chat", true)])
+		assert.doesNotMatch(text, /Minh|Linh Chi|Vietnam|\bem\b|undefined/);
 	assert.doesNotMatch(bare, /<requests>|gcloud|calendar_|get_code|Slack|GitHub|Telegram/);
 	const full = persona({ guides: ["Thing: a service."], requests: true, code: true });
 	assert.match(full, /Thing: a service\.[\s\S]*<requests>[\s\S]*Never show tokens/);

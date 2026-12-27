@@ -110,6 +110,7 @@ export class Approvals {
 		const home = await this.#outbox.home(threadId);
 		// A card that could not be shown can never be answered.
 		if (home && !(await this.#outbox.showCard(home, approval))) this.#waiters.get(approval.id)?.answer("cancelled");
+		else await this.#outbox.copyCard(home, approval);
 		const state = await answered;
 		this.#waiters.delete(approval.id);
 		await this.#store.closeConfirm(approval.id, state);
@@ -135,7 +136,10 @@ export class Approvals {
 			return this.process(threadId, signal);
 		}
 		const home = await this.#outbox.home(threadId);
-		if (home) for (const a of pending) if (!a.card_ref) await this.#outbox.showCard(home, a);
+		for (const a of pending) {
+			if (home && !a.card_ref) await this.#outbox.showCard(home, a);
+			await this.#outbox.copyCard(home, a);
+		}
 		return true;
 	}
 

@@ -27,7 +27,7 @@ const use = (name: string, args = {}, text = "") =>
 /** The server, and the official client of the protocol, which checks the order and form of all events. */
 async function start(t: { after(work: () => unknown): void }, options: Parameters<typeof setup>[1]) {
 	const parts = setup(store, options);
-	const app = { engine: parts.engine, store, noticeThread: () => parts.engine.threadAt("notices") };
+	const app = { engine: parts.engine, store, mainThread: () => parts.engine.threadAt("notices") };
 	const server = await serveHttp(config, app as unknown as App);
 	t.after(async () => {
 		await server.close();
@@ -205,7 +205,7 @@ test("failures are told, a stop ends the run, and work goes on when the reader l
 
 test("a page elsewhere may use the API only when it is listed and has the key", async () => {
 	const { engine } = setup(store, {});
-	const app = { engine, store, noticeThread: () => engine.threadAt("notices") } as unknown as App;
+	const app = { engine, store, mainThread: () => engine.threadAt("notices") } as unknown as App;
 	const http = createHttp(config, app);
 	const from = (origin: string, more = {}) =>
 		http.request("/api/threads", {

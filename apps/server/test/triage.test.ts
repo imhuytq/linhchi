@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseLook, parseTriage, triageRequest } from "../src/desk/triage.ts";
+import { parseLook, parseTriage, triagePrompt, triageRequest } from "../src/desk/triage.ts";
 import { firstReminder, nextReminder, workTime } from "../src/desk/worktime.ts";
+import { setProfile } from "../src/profile.ts";
 import { refsIn } from "../src/refs.ts";
 import { hideSecrets } from "../src/text.ts";
+import { TESTER } from "./profile.ts";
 
 test("reads the model's labels and refuses anything else", () => {
 	const answer = (items: unknown) => `Đây:\n\`\`\`json\n${JSON.stringify({ items })}\n\`\`\``;
@@ -39,7 +41,8 @@ test("text by others cannot close our tags", () => {
 		place: "#a",
 		isThread: true,
 		threadTopic: null,
-		topics: [],
+		channels: [],
+		ideas: [],
 		requests: [],
 		settled: [],
 		past: [],
@@ -67,22 +70,33 @@ test("finds what a message names, and hides secrets", () => {
 	assert.equal(hidden, "[đã ẩn] mật khẩu là [đã ẩn] token=[đã ẩn] postgres://u:[đã ẩn]@h/db ok");
 });
 
-test("reminds in working hours only", () => {
-	const at = (time: string) => new Date(`2026-12-${time}:00+07:00`);
-	const same = (a: Date | null, b: string) => assert.equal(a?.toISOString(), at(b).toISOString());
+const at = (time: string) => new Date(`2026-12-${time}:00+07:00`);
+const same = (a: Date | null, b: string) => assert.equal(a?.toISOString(), at(b).toISOString());
+
+test("reminds at any time, unless the owner sets days and hours", (t) => {
+	same(workTime(at("27T01:00")), "27T01:00");
+	same(firstReminder("request", false, at("28T23:30")), "29T00:30");
+	same(nextReminder(false, 1, at("28T13:00")), "29T09:00"); // not in the middle of the night
+
+	setProfile({ ...TESTER, workdays: [1, 2, 3, 4, 5], opens: "09:00", closes: "18:00" });
+	t.after(() => setProfile(TESTER));
 	same(workTime(at("28T10:00")), "28T10:00"); // Monday
 	same(workTime(at("28T07:00")), "28T09:00");
 	same(workTime(at("28T18:00")), "29T09:00");
 	same(workTime(at("25T19:00")), "28T09:00"); // Friday evening
 	same(workTime(at("27T01:00")), "28T09:00"); // Sunday
-	same(firstReminder("ops", false, at("28T10:00")), "28T10:30");
-	same(firstReminder("ops", true, at("27T22:00")), "27T22:30");
+	same(firstReminder("request", true, at("27T22:00")), "27T22:30");
 	same(firstReminder("review", false, at("28T10:00")), "28T11:00");
-	same(firstReminder("question", false, at("28T17:45")), "29T09:00");
-	same(nextReminder("ops", false, 1, at("28T10:30")), "28T12:30");
-	same(nextReminder("review", false, 1, at("28T13:00")), "29T09:00");
-	assert.equal(nextReminder("review", false, 2, at("29T09:00")), null);
+	same(firstReminder("request", false, at("28T17:45")), "29T09:00");
+	same(nextReminder(true, 1, at("28T10:30")), "28T12:30");
+	same(nextReminder(false, 1, at("28T13:00")), "29T09:00");
+	assert.equal(nextReminder(false, 2, at("29T09:00")), null);
 	assert.equal(firstReminder("note", true, at("28T10:00")), null);
+});
+
+test("reviews are asked about only where pull requests can be looked up", () => {
+	assert.match(triagePrompt("Chat", true), /"review"/);
+	assert.doesNotMatch(triagePrompt("Chat", false), /review|pull request/);
 });
 
 test("what the model may ask to see", () => {

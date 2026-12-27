@@ -4,16 +4,15 @@ import { say } from "../i18n/say.ts";
 import { errorKind, log } from "../log.ts";
 import { manner, role } from "../persona.ts";
 import type { BoardCard, Inbox } from "../plugin.ts";
-import { me } from "../profile.ts";
 import { pullsOf, refUrl } from "../refs.ts";
 import { hideSecrets, jsonIn, line } from "../text.ts";
+import type { Cards } from "./cards.ts";
 import type { BotReview, DeskStore, Draft, Item } from "./desk-store.ts";
 import { firstReminder, isWorkTime } from "./worktime.ts";
 
 const MINUTE = 60_000;
-/** What the owner writes on a pull request to call bots, the first time and after changes. "" when they use none. */
-export const askBots = () => me().reviewBots;
-export const askAgain = () => `${me().reviewBots} changed`;
+/** What calls the bots once more, after changes. */
+export const reviewAgain = (ask: string) => `${ask} changed`;
 /** One bot is enough after this time; without any, the owner is told. */
 const ONE_IS_ENOUGH = 10 * MINUTE;
 const NO_ANSWER = 45 * MINUTE;
@@ -35,9 +34,7 @@ interface Options {
 	code: Pick<CodeHosts, "for">;
 	inbox(account: string): Inbox | undefined;
 	classify: Classify;
-	/** Shows a card in the topic of a request; undefined when there is no channel to show it in. */
-	post(topic: number | null, card: BoardCard, silent: boolean): Promise<{ home: string; ref: string } | undefined>;
-	edit(home: string | null, ref: string | null, card: BoardCard): Promise<void>;
+	cards: Pick<Cards, "post" | "copy" | "edit">;
 	/** The card of the request itself changed. */
 	changed(item: Item): Promise<void>;
 }
@@ -69,8 +66,11 @@ export class Replies {
 
 	// Bots
 
-	/** Writes `comment` on the pull request, as the owner. */
-	async askBots(item: Item, ref: string, comment: string, now: Date): Promise<string> {
+	/** Asks for a review on the pull request, as the owner. */
+	async askBots(item: Item, ref: string, again: boolean, now: Date): Promise<string> {
+		const ask = (await this.#o.code.for(ref))?.askReview;
+		if (!ask) return say().replies.noBots;
+		const comment = again ? reviewAgain(ask) : ask;
 		const review = this.#desk.startReview(item.id, ref, comment, now);
 		if (!review) return say().replies.alreadyReviewing;
 		let ok = false;
@@ -127,7 +127,7 @@ export class Replies {
 
 	async #giveUp(item: Item, review: BotReview, why: string, now: Date): Promise<void> {
 		const text = say().replies.gaveUp(review.ref.split("#")[1]!, why);
-		await this.#o.post(item.topic_id, { text, links: this.#link(review.ref) }, !isWorkTime(now));
+		await this.#o.cards.post(item.topic_id, { text, links: this.#link(review.ref) }, !isWorkTime(now));
 		this.#desk.setReview(review.id, "failed");
 		await this.#backToOwner(item, now);
 	}
@@ -165,7 +165,7 @@ export class Replies {
 		const list = found.problems.map((p, i) => `${i + 1}. ${p}`).join("\n");
 		if (found.problems.length === 0 || !found.message) {
 			const text = list ? words.found(number, partly, found.problems.length, list) : words.clean(number, partly);
-			await this.#o.post(item.topic_id, { text, links: this.#link(review.ref) }, !isWorkTime(now));
+			await this.#o.cards.post(item.topic_id, { text, links: this.#link(review.ref) }, !isWorkTime(now));
 			this.#desk.setReview(review.id, "done");
 			return this.#backToOwner(item, now);
 		}
@@ -255,14 +255,21 @@ export class Replies {
 	async #show(draft: Draft, now: Date): Promise<void> {
 		const item = this.#desk.item(draft.item_id);
 		if (!item) return;
-		const shown = await this.#o.post(item.topic_id, this.#card(item, draft), !isWorkTime(now));
+		const card = this.#card(item, draft);
+		const shown = await this.#o.cards.post(item.topic_id, card, !isWorkTime(now));
 		if (shown) this.#desk.setDraftCard(draft.id, shown.home, shown.ref);
+		await this.#o.cards.copy(`draft:${draft.id}`, item.topic_id, shown, card);
 	}
 
 	async #ended(draft: Draft, state: Draft["state"], from: Draft["state"]): Promise<boolean> {
 		const moved = this.#desk.moveDraft(draft.id, from, state);
 		const item = moved && this.#desk.item(moved.item_id);
-		if (item) await this.#o.edit(moved.card_home, moved.card_ref, this.#card(item, moved));
+		if (item) {
+			const card = this.#card(item, moved);
+			await this.#o.cards.edit(moved.card_home, moved.card_ref, card);
+			const copy = this.#desk.copies.get(`draft:${draft.id}`);
+			if (copy) await this.#o.cards.edit(copy.home, copy.ref, card);
+		}
 		return !!moved;
 	}
 
@@ -300,7 +307,7 @@ export class Replies {
 		const state = this.#desk.draft(draft.id)?.state;
 		const next =
 			draft.after === "done"
-				? this.#desk.closeItem(item.id, "done", say().replies.youApproved)
+				? this.#desk.closeItem(item.id, "done", say().replies.youAnswered)
 				: state === "sent"
 					? this.#desk.waitOnThem(item.id)
 					: undefined;

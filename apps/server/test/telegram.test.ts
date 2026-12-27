@@ -77,8 +77,9 @@ test("the bot answers only its owner, per topic, with approval buttons and stop"
 	const channel = new Telegram({ token: "1:test", ownerId: OWNER, apiRoot, liveMs: 20 });
 	let ran = 0;
 	let aborted = false;
+	const channels = new Channels(() => [["telegram", channel]]);
 	const { engine, requests } = setup(store, {
-		channel: new Channels(() => [["telegram", channel]]) as never,
+		channel: channels as never,
 		responses: [
 			say("**Chào** anh"),
 			say(call("notion__create", { text: "*nguyên văn* https://a.test" }), { stopReason: "toolUse" }),
@@ -100,14 +101,15 @@ test("the bot answers only its owner, per topic, with approval buttons and stop"
 			),
 		],
 	});
-	const notices: string[] = [];
+	const entered: unknown[][] = [];
+	const renamed: string[] = [];
+	const desk = {
+		entered: async (_id: string, isChannel: boolean, title: string) => void entered.push([isChannel, title]),
+		rename: async (_id: string, title: string) => void renamed.push(title),
+	} as unknown as Desk;
+	const mainThread = () => engine.threadAt(`telegram:${OWNER}:0`);
 	channel.connect(
-		assistantFor(
-			"telegram",
-			() => engine,
-			() => undefined as never,
-			async (id) => void notices.push(id),
-		),
+		assistantFor("telegram", () => ({ engine, desk, channels, mainThread })),
 		() => "T",
 	);
 	const polling = channel.run();
@@ -175,20 +177,23 @@ test("the bot answers only its owner, per topic, with approval buttons and stop"
 	await until(() => aborted, "stop");
 	await engine.idle();
 
-	const command = { text: "/thongbao", entities: [{ type: "bot_command", offset: 0, length: 9 }] };
-	push({
-		message: {
-			message_id: 500,
-			date: 0,
-			chat: { id: OWNER, type: "private", first_name: "x" },
-			from: { id: OWNER, is_bot: false, first_name: "x" },
-			is_topic_message: true,
-			message_thread_id: 77,
-			...command,
-		},
-	});
-	await until(() => of("sendMessage").some((m) => /[Tt]hông báo/.test(m.text)), "notice topic");
-	assert.deepEqual(notices, [await engine.threadAt(`telegram:${OWNER}:77`)]);
+	assert.deepEqual(entered[0], [true, "chào"], "a topic is a channel");
+	const created = (topic: object) =>
+		push({
+			message: {
+				message_id: nextMessage++,
+				date: 0,
+				chat: { id: OWNER, type: "private", first_name: "x" },
+				from: user(OWNER),
+				is_topic_message: true,
+				message_thread_id: 78,
+				forum_topic_created: { icon_color: 1, ...topic },
+			},
+		});
+	created({ name: "New Chat", is_name_implicit: true });
+	created({ name: "Đà Lạt" });
+	await until(() => renamed.length > 0, "the new topic");
+	assert.deepEqual(renamed, ["Đà Lạt"], "a made-up name is none");
 });
 
 test("a long card is shown whole, with the buttons on its last part", async () => {
@@ -243,19 +248,20 @@ test("request cards: topics, buttons, replies to a card, and a deleted topic", a
 	const { store, drop } = await database();
 	const channel = new Telegram({ token: "1:x", ownerId: OWNER, apiRoot });
 	const pressed: unknown[] = [];
+	const closed: number[] = [];
 	const desk = {
 		button: async (...args: unknown[]) => {
 			pressed.push(args);
 			return "Đã xong";
 		},
 		requestAt: async (_home: string, ref: string) => (ref === "77" ? 12 : undefined),
-		closeTopic: async (home: string) => `đóng ${home}`,
-		rename: async (...args: unknown[]) => void pressed.push(args),
+		topicOf: () => ({ id: 4 }),
+		closeTopic: async (id: number) => void closed.push(id),
+		entered: async () => {},
 	} as unknown as Desk;
-	const { engine, requests } = setup(store, {
-		channel: new Channels(() => [["telegram", channel]]) as never,
-		responses: [say("dạ")],
-	});
+	const channels = new Channels(() => [["telegram", channel]]);
+	const { engine, requests } = setup(store, { channel: channels as never, responses: [say("dạ")] });
+	const mainThread = () => engine.threadAt(`telegram:${OWNER}:0`);
 	respond = (method, body) => {
 		if (method === "createForumTopic") return { ok: true, result: { message_thread_id: 9, name: body.name } };
 		if (body.message_thread_id === 8)
@@ -280,12 +286,7 @@ test("request cards: topics, buttons, replies to a card, and a deleted topic", a
 		await assert.rejects(channel.post(`${OWNER}:8`, card, true), HomeGone);
 
 		channel.connect(
-			assistantFor(
-				"telegram",
-				() => engine,
-				() => desk,
-				async () => {},
-			),
+			assistantFor("telegram", () => ({ engine, desk, channels, mainThread })),
 			() => "T",
 		);
 		void channel.run();
@@ -294,7 +295,8 @@ test("request cards: topics, buttons, replies to a card, and a deleted topic", a
 		await until(() => pressed.length === 1, "the press");
 		assert.deepEqual(pressed[0], ["item:to:12:new"], "only Minh's presses count");
 		text("/dong", { topic: 9 });
-		await until(() => of("sendMessage").some((m) => m.text === `đóng telegram:${OWNER}:9`), "the topic to close");
+		await until(() => of("sendMessage").some((m) => m.text.startsWith("Em đã đóng kênh này")), "the channel to close");
+		assert.deepEqual(closed, [4]);
 		push({
 			message: {
 				message_id: nextMessage++,

@@ -3,10 +3,10 @@ import type { BoardCard } from "../plugin.ts";
 import { pullsOf, refsIn } from "../refs.ts";
 import type { DeskStore, Item, Place, Topic } from "./desk-store.ts";
 import { at, byOthers, type Line } from "./reader.ts";
-import type { Matter, RequestKind } from "./triage.ts";
+import type { Matter } from "./triage.ts";
 import { firstReminder } from "./worktime.ts";
 
-/** Turns the model's labels into requests, notes and topics. */
+/** Turns the model's labels into requests and notes, each in its channel or in the main conversation. */
 export function file(
 	desk: DeskStore,
 	input: {
@@ -17,6 +17,7 @@ export function file(
 		lines: Line[];
 		matters: Matter[];
 		open: Item[];
+		/** Channels and ideas. */
 		topics: Topic[];
 		past: Item[];
 		now: Date;
@@ -26,6 +27,8 @@ export function file(
 	const open = [...input.open];
 	const changed: { item: Item; card?: BoardCard }[] = [];
 	const started = new Map<string, number>();
+	/** Counted once for each reading, however many messages it took to say it. */
+	const mentioned = new Map<number, string>();
 	let added = 0;
 	const others = lines.some((l) => l.isNew && byOthers(l));
 
@@ -35,13 +38,16 @@ export function file(
 		if (item && known.waits_on === "them" && m.waiting && others)
 			item = desk.handBack(known.id, firstReminder(known.kind, known.urgent, now));
 		else if (item && m.waitsOnThem) item = desk.waitOnThem(known.id);
-		// A pull request that came later may show where the request belongs. What the owner chose stays.
+		// A pull request that came later may show where the request belongs. What is in a channel already stays there.
 		const topicId = desk.topicOfRefs(refs);
-		const old = known.topic_id === null ? undefined : desk.topic(known.topic_id);
-		if (item && topicId && old?.fixed) item = desk.moveItem(known.id, topicId);
+		if (item && topicId && topicId !== known.topic_id && !desk.isInChannel(known.topic_id))
+			item = desk.moveItem(known.id, topicId);
+		if (item?.topic_id) mentioned.set(item.topic_id, "");
 		if (!item) return;
 		open[open.findIndex((i) => i.id === known.id)] = item;
-		if (item.card_ref) changed.push({ item });
+		const copy = desk.copies.get(`item:${known.id}`);
+		const isShown = [item.card_ref, copy?.ref].includes(known.card_ref);
+		if (isShown) changed.push({ item });
 		else if (known.card_ref) changed.push({ item: known, card: { text: say().cards.resent(item.summary) } });
 	};
 
@@ -80,17 +86,14 @@ export function file(
 		if (!topicId && m.fit === "new" && m.title) {
 			const name = m.title.toLowerCase();
 			topicId = started.get(name) ?? topics.find((t) => t.title.toLowerCase() === name)?.id;
-			topicId ??= desk.createTopic(m.title, m.about).id;
+			topicId ??= desk.addIdea(m.title, m.about).id;
 			started.set(name, topicId);
 		}
 		const candidates = m.fit === "unsure" ? [...new Set(m.candidates)].filter(isTopic) : [];
 		if (topicId) {
-			desk.touchTopic(topicId, m.fit === "old" || m.fit === "new" ? m.about : "");
+			mentioned.set(topicId, m.fit === "old" || m.fit === "new" ? m.about : "");
 			desk.bind(refs, place.key, topicId);
-		} else if (candidates.length < (m.waiting ? 1 : 2)) {
-			if (!m.waiting) continue;
-			topicId = desk.fixedTopic(m.kind as RequestKind).id;
-		}
+		} else if (!m.waiting && candidates.length < 2) continue; // of no interest where everything comes together
 		const kind = m.waiting ? m.kind : "note";
 		const item = desk.addItem({
 			topic_id: topicId ?? null,
@@ -116,20 +119,21 @@ export function file(
 			created_at: at(source.message.ts),
 			basis: m.basis,
 			unclear: m.waiting && m.unclear && refs.length === 0,
-			ask_back: m.askBack,
+			ask_back: m.reply,
 			aliases: m.aliases,
 			related: m.waiting && past.some((i) => i.id === m.like) ? m.like! : null,
 		});
 		if (kind !== "note") open.push(item);
 		added++;
 	}
+	for (const [id, about] of mentioned) desk.mention(id, about);
 	return { changed, added };
 }
 
 /** Stands in for an answer that could not be understood. */
 export const unread = (place: string): Matter => ({
 	fit: "quick",
-	kind: "question",
+	kind: "request",
 	waiting: true,
 	urgent: false,
 	topic: undefined,
@@ -145,7 +149,7 @@ export const unread = (place: string): Matter => ({
 	object: [],
 	basis: "",
 	unclear: false,
-	askBack: "",
+	reply: "",
 	aliases: "",
 	result: "",
 	like: undefined,

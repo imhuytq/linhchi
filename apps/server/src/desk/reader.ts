@@ -18,7 +18,8 @@ interface Knowledge {
 	open: Item[];
 	settled: Item[];
 	past: Item[];
-	topics: Topic[];
+	channels: Topic[];
+	ideas: Topic[];
 	habits: string[];
 	corrections: string[];
 	label: string;
@@ -39,10 +40,13 @@ export const at = (ts: string) => new Date(Number(ts) * 1000);
 export class Reader {
 	readonly #inbox: Inbox;
 	readonly #classify: Classify;
+	readonly #reviews: boolean;
 
-	constructor(inbox: Inbox, classify: Classify) {
+	/** `reviews`: whether pull requests can be looked up. */
+	constructor(inbox: Inbox, classify: Classify, reviews: boolean) {
 		this.#inbox = inbox;
 		this.#classify = classify;
+		this.#reviews = reviews;
 	}
 
 	/** What is new in a place, after some context. `until`: how far the lines go. */
@@ -107,7 +111,7 @@ export class Reader {
 			const request = await this.#request(place, lines, known, now, mayLook, [seen, note].filter(Boolean).join(" "));
 			called();
 			const answer = await this.#classify(
-				triagePrompt(this.#inbox.service),
+				triagePrompt(this.#inbox.service, this.#reviews),
 				request,
 				pictures.map((p) => p.image),
 			);
@@ -138,7 +142,8 @@ export class Reader {
 			place: known.label,
 			isThread: place.thread_ts !== null,
 			threadTopic: place.topic_id,
-			topics: known.topics,
+			channels: known.channels,
+			ideas: known.ideas,
 			requests: known.open.slice(-40).map((i) => ({
 				id: i.id,
 				text:

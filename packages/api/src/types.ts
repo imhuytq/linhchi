@@ -5,15 +5,15 @@ export interface ThreadInfo {
 	title: string | null;
 	/** Telegram shows it too, so answers appear there as well. */
 	channel: string | null;
-	/** The piece of work it is about. */
+	/** The channel it is. */
 	topic: number | null;
 	lastAt: string | null;
 	pending: number;
 }
 export interface ThreadList {
 	threads: ThreadInfo[];
-	/** The one for bank notifications, schedules and alerts. */
-	notices: string;
+	/** The main conversation, where everything comes together. */
+	main: string;
 }
 export interface MessageInfo {
 	id: number;
@@ -43,15 +43,28 @@ export interface ApprovalInfo {
 	longDiff: boolean;
 	at: string;
 }
+/** A channel. In the code it is a topic, as "channel" is a chat app such as Telegram there. */
 export interface TopicInfo {
 	id: number;
 	title: string;
+	/** What belongs there; new messages are filed by it. */
 	about: string;
-	/** One of the standing topics for quick requests, not a piece of work. */
-	fixed: boolean;
+	/** Its conversation. */
+	thread: string;
+	/** Nothing new is filed there until it is opened again. */
 	closed: boolean;
 	activeAt: string;
+	/** Requests that wait for the owner. */
 	open: number;
+	/** What came in since the owner last looked. */
+	news: number;
+}
+export interface TopicList {
+	/** The conversation where everything comes together. */
+	main: { thread: string; news: number };
+	topics: TopicInfo[];
+	/** Matters that keep coming up; answered with the buttons topic:make:ID and topic:no:ID. */
+	proposals: { id: number; title: string; about: string; mentions: number }[];
 }
 export interface DeskButton {
 	label: string;
@@ -66,9 +79,11 @@ export interface DraftInfo {
 }
 export interface RequestInfo {
 	id: number;
-	/** null: the assistant does not know where it belongs, and `buttons` are the choices. */
+	/** The channel it is in; null: only in the main conversation. */
 	topic: number | null;
-	kind: "review" | "ops" | "question" | "note";
+	/** The assistant could not choose between channels, and asks. */
+	unsure: boolean;
+	kind: "request" | "review" | "note";
 	urgent: boolean;
 	summary: string;
 	detail: string;
@@ -90,6 +105,7 @@ export interface RequestInfo {
 }
 export interface ClosedRequest {
 	id: number;
+	kind: RequestInfo["kind"];
 	summary: string;
 	from: string;
 	at: string;
@@ -97,16 +113,9 @@ export interface ClosedRequest {
 	outcome: string;
 }
 export interface DeskInfo {
-	/** False without Slack. */
+	/** Whether messages of other people are read at all. */
 	on: boolean;
-	topics: TopicInfo[];
 	requests: RequestInfo[];
-}
-export interface TopicDetail {
-	topic: TopicInfo;
-	/** Its conversation; null until something was posted there. */
-	thread: string | null;
-	recent: ClosedRequest[];
 }
 export interface ScheduleInfo {
 	id: number;
@@ -239,7 +248,6 @@ export interface ProfileInfo {
 	opens: string;
 	closes: string;
 	about: string;
-	reviewBots: string;
 }
 /** Says what changed; the reader fetches it. Only text being written is carried along. */
 export type ServerEvent =

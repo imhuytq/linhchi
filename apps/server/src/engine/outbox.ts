@@ -1,6 +1,7 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
 import type { ServerEvent } from "@linhchi/api";
+import { Copies } from "../copies.ts";
 import { errorKind, log } from "../log.ts";
 import type { Channel } from "../plugin.ts";
 import type { Approval, Store } from "../store.ts";
@@ -23,11 +24,16 @@ export interface Progress {
 export class Outbox {
 	readonly #store: Store;
 	readonly #channel: Channel;
+	readonly #main: () => Promise<string | null>;
+	readonly #copies: Copies;
 	readonly #listeners = new Set<(event: EngineEvent) => void>();
 
-	constructor(store: Store, channel: Channel) {
+	/** `main`: where the main conversation is shown, which gets a copy of every card. */
+	constructor(store: Store, channel: Channel, main: () => Promise<string | null> = async () => null) {
 		this.#store = store;
 		this.#channel = channel;
+		this.#main = main;
+		this.#copies = new Copies(store.db);
 	}
 
 	/** Calls `listener` on every change; returns a function that ends it. */
@@ -127,11 +133,22 @@ export class Outbox {
 		return true;
 	}
 
+	/** Shows it in the main conversation too, unless that is where it is from. */
+	async copyCard(home: string | null | undefined, a: Approval): Promise<void> {
+		const key = `approval:${a.id}`;
+		const main = await this.#main();
+		if (!main || main === home || this.#copies.get(key)) return;
+		const ref = await this.#show(() => this.#channel.askApproval(main, a));
+		if (ref) this.#copies.set(key, { home: main, ref });
+	}
+
 	async closeCard(a: Approval, outcome: string): Promise<void> {
 		this.approvalChanged(a);
 		await this.#show(async () => {
 			const home = a.card_ref && (await this.home(a.thread_id));
 			if (home) await this.#channel.closeApproval(home, a, outcome);
 		});
+		const copy = this.#copies.take(`approval:${a.id}`);
+		if (copy) await this.#show(() => this.#channel.closeApproval(copy.home, { ...a, card_ref: copy.ref }, outcome));
 	}
 }

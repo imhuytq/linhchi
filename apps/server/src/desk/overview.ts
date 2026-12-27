@@ -1,22 +1,22 @@
-import type { DeskButton, DeskInfo, RequestInfo, TopicDetail, TopicInfo } from "@linhchi/api";
+import type { ClosedRequest, DeskButton, RequestInfo, TopicInfo } from "@linhchi/api";
 import type { Cards } from "./cards.ts";
 import type { DeskStore, Item, OpenTopic } from "./desk-store.ts";
 
-const topicInfo = (t: OpenTopic): TopicInfo => ({
+export const topicInfo = (t: OpenTopic): TopicInfo => ({
 	id: t.id,
 	title: t.title,
 	about: t.about,
-	fixed: t.fixed !== null,
-	closed: t.closed,
+	thread: t.thread_id!,
+	closed: t.state === "closed",
 	activeAt: t.active_at.toISOString(),
 	open: t.open,
+	news: t.news,
 });
 
 /** The same as the cards show, in parts, for a screen that lays them out itself. The buttons are those of the card. */
-export async function overview(desk: DeskStore, cards: Cards): Promise<Omit<DeskInfo, "on">> {
-	const [topics, items] = await Promise.all([desk.openTopics(), desk.waiting()]);
-	const requests = await Promise.all(items.slice(0, 200).map((item) => request(desk, cards, item)));
-	return { topics: topics.map(topicInfo), requests };
+export function requests(desk: DeskStore, cards: Cards): Promise<RequestInfo[]> {
+	const waiting = desk.waiting().slice(0, 200);
+	return Promise.all(waiting.map((item) => request(desk, cards, item)));
 }
 
 async function request(desk: DeskStore, cards: Cards, item: Item): Promise<RequestInfo> {
@@ -25,11 +25,12 @@ async function request(desk: DeskStore, cards: Cards, item: Item): Promise<Reque
 		desk.openReviews(item.id),
 		desk.shownDrafts(item.id),
 	]);
-	// A card changes itself to show other topics; a screen asks for them and shows them beside it.
+	// A card changes itself to show other channels; a screen asks for them and shows them beside it.
 	const buttons = (card.buttons ?? []).flat().filter((b) => !/^item:(move|back):/.test(b.data));
 	return {
 		id: item.id,
-		topic: item.topic_id,
+		topic: desk.isInChannel(item.topic_id) ? item.topic_id : null,
+		unsure: item.candidates.length > 0,
 		kind: item.kind,
 		urgent: item.urgent,
 		summary: item.summary,
@@ -56,24 +57,14 @@ export async function choices(desk: DeskStore, cards: Cards, id: number): Promis
 	return (await cards.choices(item)).flat().filter((b) => b.data.startsWith("item:to:"));
 }
 
-export async function topicDetail(
-	desk: DeskStore,
-	id: number,
-	threadAt: (home: string) => Promise<string>,
-): Promise<TopicDetail | undefined> {
-	const topic = desk.openTopic(id);
-	if (!topic) return undefined;
-	const recent = desk.recent(id, 30);
-	return {
-		topic: topicInfo(topic),
-		thread: topic.home && (await threadAt(topic.home)),
-		recent: recent.map((i) => ({
-			id: i.id,
-			summary: i.summary,
-			from: i.asked_by,
-			at: i.created_at.toISOString(),
-			done: i.state === "done",
-			outcome: i.outcome ?? "",
-		})),
-	};
-}
+/** What was settled or only noted in a channel, or in the main conversation. */
+export const recent = (desk: DeskStore, topicId: number): ClosedRequest[] =>
+	desk.recent(topicId, 30).map((i) => ({
+		id: i.id,
+		kind: i.kind,
+		summary: i.summary,
+		from: i.asked_by,
+		at: i.created_at.toISOString(),
+		done: i.state !== "dropped",
+		outcome: i.kind === "note" ? "" : (i.outcome ?? ""),
+	}));

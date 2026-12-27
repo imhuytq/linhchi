@@ -24,7 +24,7 @@ const UUID = /^[0-9a-f-]{36}$/;
 
 export function createHttp(
 	config: HttpConfig,
-	app: Pick<App, "engine" | "store" | "noticeThread"> &
+	app: Pick<App, "engine" | "store" | "mainThread"> &
 		Partial<Pick<App, "accounts" | "desk" | "managed" | "onAccounts">>,
 	keys?: JWTVerifyGetKey,
 ): Hono {
@@ -75,7 +75,7 @@ export function createHttp(
 		recent.set(id, [...last, now]);
 		const message = hook.read(await body(c), new Date(now));
 		if (!message) return c.json({ error: "body" }, 400);
-		await engine.receive(await app.noticeThread(), `${id}:${message.key}`, message.text, `event:${id}`);
+		await engine.receive(await app.mainThread(), `${id}:${message.key}`, message.text, `event:${id}`);
 		return c.json({ ok: true }, 202);
 	});
 
@@ -150,7 +150,7 @@ export function createHttp(
 				channel: channelOf(home),
 				lastAt: lastAt?.toISOString() ?? null,
 			})),
-			notices: await app.noticeThread(),
+			main: await app.mainThread(),
 		} satisfies ThreadList),
 	);
 	api.post("/threads", async (c) => {
@@ -180,12 +180,17 @@ export function createHttp(
 		if (typeof text !== "string" || !text.trim() || typeof key !== "string" || !UUID.test(key))
 			return c.json({ error: "body" }, 400);
 		if (request !== undefined && !Number.isSafeInteger(request)) return c.json({ error: "body" }, 400);
+		await desk?.entered(c.req.param("id"), false, "");
 		// The same words as for a reply to the card in a channel.
 		await engine.receive(c.req.param("id"), `web:${key}`, request ? `[↩ R${request}] ${text}` : text);
 		return c.json({ ok: true }, 202);
 	});
 	api.post("/threads/:id/stop", async (c) => {
 		await engine.stop(c.req.param("id"));
+		return c.json({ ok: true });
+	});
+	api.post("/threads/:id/seen", async (c) => {
+		await store.markSeen(c.req.param("id"));
 		return c.json({ ok: true });
 	});
 	const approvalInfo = async (a: Approval): Promise<ApprovalInfo> => ({
@@ -214,13 +219,36 @@ export function createHttp(
 	});
 
 	api.get("/desk", async (c) =>
-		c.json(desk ? await desk.overview() : ({ on: false, topics: [], requests: [] } satisfies DeskInfo)),
+		c.json(desk ? await desk.overview() : ({ on: false, requests: [] } satisfies DeskInfo)),
 	);
 	if (desk) {
 		const number = (c: Context) => (/^\d{1,9}$/.test(c.req.param("id") ?? "") ? Number(c.req.param("id")) : 0);
-		api.get("/topics/:id", async (c) => {
-			const topic = await desk.topic(number(c));
-			return topic ? c.json(topic) : c.json({ error: "not_found" }, 404);
+		const text = (value: unknown, max: number) =>
+			typeof value === "string" && value.trim().length <= max ? value.trim().replace(/\s+/g, " ") : undefined;
+		api.get("/topics", async (c) => c.json(await desk.topics()));
+		/** 0: the main conversation. */
+		api.get("/topics/:id/recent", (c) => c.json({ recent: desk.recent(number(c)) }));
+		api.post("/topics", async (c) => {
+			const given = await body(c);
+			const [title, about] = [text(given.title, 60), text(given.about ?? "", 300)];
+			if (!title || about === undefined) return c.json({ error: "body" }, 400);
+			const topic = await desk.createTopic(title, about);
+			return topic ? c.json({ id: topic.id }, 201) : c.json({ error: "taken" }, 409);
+		});
+		/** Changes what is given. */
+		api.post("/topics/:id", async (c) => {
+			const { title, about, closed } = await body(c);
+			const [name, what] = [text(title ?? "", 60), text(about ?? "", 300)];
+			if (name === undefined || what === undefined || (title !== undefined && !name))
+				return c.json({ error: "body" }, 400);
+			const change = { ...(name ? { title: name } : {}), ...(about === undefined ? {} : { about: what }) };
+			if (closed !== undefined && typeof closed !== "boolean") return c.json({ error: "body" }, 400);
+			const id = number(c);
+			if (Object.keys(change).length > 0 && !(await desk.changeTopic(id, change)))
+				return c.json({ error: "taken" }, 409);
+			if (closed === true) await desk.closeTopic(id);
+			if (closed === false) await desk.reopenTopic(id);
+			return c.json({ ok: true });
 		});
 		api.get("/requests/:id/choices", async (c) => c.json({ choices: await desk.choices(number(c)) }));
 		/** The buttons of the cards in a channel, by the same data. `said`: what to tell the owner. */

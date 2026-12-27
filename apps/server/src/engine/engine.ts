@@ -13,6 +13,10 @@ import { failed, toolCalls, toolResult } from "./transcript.ts";
 export interface EngineOptions extends RunOptions, ApprovalOptions {
 	store: Store;
 	channel: Channel;
+	/** Where the main conversation is shown, if anywhere. */
+	mainHome?: () => Promise<string | null>;
+	/** How long after an answer a long conversation is compacted: before the model's provider forgets it, so it costs little. */
+	restMs?: number;
 	/** Runs at once that the owner did not start. Their own never wait for them, except in the same conversation. */
 	maxBackground?: number;
 }
@@ -25,6 +29,8 @@ interface Lane {
 }
 
 const MAX_RESUMES = 3;
+/** The provider keeps a conversation at hand for 5 minutes. */
+const REST = 4 * 60_000;
 
 /**
  * Runs conversations. Each thread has one lane, so its work never overlaps; different threads run side by side.
@@ -39,6 +45,9 @@ export class Engine {
 	readonly #approvals: Approvals;
 	readonly #lanes = new Map<string, Lane>();
 	readonly #running = new Set<string>();
+	/** Long conversations that are compacted when nothing happens for a while. */
+	readonly #resting = new Map<string, NodeJS.Timeout>();
+	readonly #rested = new Set<string>();
 	#background = 0;
 	#freed: (() => void)[] = [];
 	#closing = false;
@@ -46,7 +55,7 @@ export class Engine {
 	constructor(options: EngineOptions) {
 		this.#o = options;
 		this.#store = options.store;
-		this.#outbox = new Outbox(options.store, options.channel);
+		this.#outbox = new Outbox(options.store, options.channel, options.mainHome);
 		this.#approvals = new Approvals(options.store, this.#outbox, () => this.#allTools(), options);
 	}
 
@@ -146,6 +155,7 @@ export class Engine {
 	/** Lets current runs finish for up to `graceMs`. What is cut off is resumed by recover(). */
 	async close(graceMs: number): Promise<void> {
 		this.#closing = true;
+		for (const timer of this.#resting.values()) clearTimeout(timer);
 		for (const go of this.#freed.splice(0)) go();
 		const timeout = new Promise((resolve) => setTimeout(resolve, graceMs).unref());
 		await Promise.race([this.idle(), timeout]);
@@ -176,7 +186,10 @@ export class Engine {
 		lane.abort = new AbortController();
 		const { signal } = lane.abort;
 		await this.#outbox.deliverPending(threadId);
-		if (await this.#approvals.process(threadId, signal)) return false;
+		if (await this.#approvals.process(threadId, signal)) {
+			this.#awake(threadId);
+			return false;
+		}
 
 		await this.#closeOrphans(threadId);
 		const thread = await this.#store.thread(threadId);
@@ -188,7 +201,14 @@ export class Engine {
 		const waiting = await this.#store.queued(threadId);
 		const origin = unanswered || !waiting[0] ? await this.#store.lastOrigin(threadId) : waiting[0].origin;
 		const queued = origin === "owner" ? ownersFirst(waiting) : unanswered ? [] : waiting.slice(0, 1);
-		if (queued.length === 0 && !unanswered) return false;
+		if (queued.length === 0 && !unanswered) {
+			if (this.#rested.delete(threadId))
+				await compact(this.#o, this.#store, threadId, signal).catch((error) =>
+					log("compact.failed", { thread: threadId, error: errorKind(error) }),
+				);
+			return false;
+		}
+		this.#awake(threadId);
 		const input: RunInput = { threadId, messages, queued, origin, signal };
 		if (origin === "owner") await this.#run(input);
 		else await this.#inBackground(signal, () => this.#run(input));
@@ -200,12 +220,28 @@ export class Engine {
 		this.#running.add(threadId);
 		this.#outbox.running(threadId, true);
 		try {
-			const long = await new Run(this.#o, this.#store, this.#outbox, this.#approvals, input).start();
-			if (long) await compact(this.#o, this.#store, threadId, signal);
+			const length = await new Run(this.#o, this.#store, this.#outbox, this.#approvals, input).start();
+			if (length === "long") await compact(this.#o, this.#store, threadId, signal);
+			else if (length === "rest") this.#rest(threadId);
 		} finally {
 			this.#running.delete(threadId);
 			this.#outbox.running(threadId, false);
 		}
+	}
+
+	#rest(threadId: string): void {
+		const timer = setTimeout(() => {
+			this.#resting.delete(threadId);
+			this.#rested.add(threadId);
+			this.kick(threadId);
+		}, this.#o.restMs ?? REST);
+		this.#resting.set(threadId, timer.unref());
+	}
+
+	#awake(threadId: string): void {
+		clearTimeout(this.#resting.get(threadId));
+		this.#resting.delete(threadId);
+		this.#rested.delete(threadId);
 	}
 
 	/** Waits for a free place. */

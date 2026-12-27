@@ -192,7 +192,7 @@ export interface Channel {
 	closeApproval(home: string, approval: ApprovalCard, outcome: string): Promise<void>;
 }
 export interface ChannelPart extends Channel {
-	/** The owner's main conversation there; notices go to it until they choose another place. */
+	/** The place of the main conversation there. */
 	home: string;
 	/** For channels with topics. */
 	board?: Board;
@@ -228,11 +228,10 @@ export interface Assistant {
 	stop(home: string): Promise<void>;
 	/** Starts a new conversation at the same place. */
 	reset(home: string): Promise<void>;
-	/** Sends notices here from now on. */
-	setNotices(home: string): Promise<void>;
 	decide(approval: string, approve: boolean): Promise<"ok" | "expired" | "closed">;
 	/** A button of a BoardCard, by its data. Returns what to tell the owner. */
 	press(data: string): Promise<string>;
+	/** The owner made a topic there, or gave it another name. */
 	renameTopic(home: string, title: string): Promise<void>;
 	closeTopic(home: string): Promise<string>;
 }
@@ -356,6 +355,8 @@ export interface CodeHost {
 	brief(ref: string): Promise<string>;
 	/** Why nothing is left to do for the owner, or undefined. `isReview`: only their opinion was asked. */
 	settled(ref: string, askedAt: Date, isReview: boolean): Promise<string | undefined>;
+	/** What the owner writes to have bots review a pull request; left out when they use none. */
+	askReview?: string;
 	/** Comments in the owner's name. Only called after they pressed a button. As Inbox.send. */
 	comment(ref: string, text: string): Promise<boolean>;
 	/** The last time since `since` that the owner asked bots for a review. */

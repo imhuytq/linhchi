@@ -1,4 +1,4 @@
-import { and, eq, gt, ne, not, notLike, sql } from "drizzle-orm";
+import { and, eq, gt, isNotNull, ne, not, notLike, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import type { Db } from "../db.ts";
 import { type Item, itemColumns } from "../desk/desk-store.ts";
@@ -92,7 +92,7 @@ export class Search {
 		const rows = await this.#db
 			.select({ ...itemColumns, topic: topics.title })
 			.from(items)
-			.leftJoin(topics, eq(topics.id, items.topic_id))
+			.leftJoin(topics, and(eq(topics.id, items.topic_id), isNotNull(topics.thread_id)))
 			.where(
 				and(
 					kind ? eq(items.kind, kind) : undefined,
@@ -143,7 +143,7 @@ export class Search {
 	}
 }
 
-const KINDS: readonly ItemKind[] = ["review", "ops", "question", "note"];
+const KINDS: readonly ItemKind[] = ["request", "review", "note"];
 const PLACES = ["requests", "notes", "chats"];
 
 const date = (moment: Date) => `${local(moment).day} ${local(moment).time}`;

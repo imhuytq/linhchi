@@ -112,12 +112,17 @@ test("removing an account takes its keys, and leaves conversations and work with
 	await accounts.add("thing", "", "", { key: "k" });
 	const thread = await store.threadAt("thing:77:1");
 	const other = await store.threadAt("thing-b:77:1");
-	sql("insert into topics (title, about, home) values ('A', '', 'thing:77:1')");
+	sql("insert into topics (title, state, card_home, card_ref) values ('A', 'proposed', 'thing:77:1', '5')");
+	sql("insert into copies values ('item:1', 'thing:77:1', '6'), ('item:2', 'thing-b:77:1', '7')");
 	await rows.setState("thing", "x", 1);
 	await accounts.remove("thing");
 	assert.equal(await new Vault(secrets).secret("thing", "key"), undefined);
 	assert.deepEqual([(await store.thread(thread))!.home, (await store.thread(other))!.home], [null, "thing-b:77:1"]);
-	assert.equal(sql("select home from topics")[0].home, null);
+	assert.deepEqual({ ...sql("select card_home, card_ref from topics")[0] }, { card_home: null, card_ref: null });
+	assert.deepEqual(
+		sql("select key from copies").map((c) => c.key),
+		["item:2"],
+	);
 	assert.equal(await rows.state("thing", "x"), undefined);
 });
 

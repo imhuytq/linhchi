@@ -15,7 +15,18 @@ export default definePlugin({
 		vi: "Đọc code, issue và pull request; chỉ comment và push khi được duyệt",
 	},
 	version: 1,
-	fields: [],
+	fields: [
+		{
+			key: "ask_review",
+			type: "text",
+			label: { en: "Comment that calls review bots", vi: "Câu comment để gọi bot review" },
+			help: {
+				en: "For example @claude review. Requests to review a pull request then get a button that writes it. Empty: no button.",
+				vi: "Ví dụ @claude review. Khi có người nhờ review PR, thẻ sẽ có nút để viết câu này. Để trống thì không có nút.",
+			},
+			optional: true,
+		},
+	],
 	signIn: {
 		serverUrl: MCP,
 		authServer: { issuer: LOGIN, authorize: `${LOGIN}/authorize`, token: `${LOGIN}/access_token` },
@@ -32,6 +43,7 @@ export default definePlugin({
 		const fetchFn = account.fetch(API);
 		const pulls = new Pulls(fetchFn);
 		const name = account.name("github");
+		const askReview = String(account.settings.ask_review ?? "").trim();
 		return {
 			code: {
 				async access(repo) {
@@ -47,6 +59,7 @@ export default definePlugin({
 				branchUrl: (repo, branch) => `https://github.com/${repo}/tree/${escaped(branch)}`,
 				brief: (ref) => pulls.brief(ref),
 				settled: (ref, askedAt, isReview) => pulls.settled(ref, askedAt, isReview),
+				...(askReview ? { askReview } : {}),
 				async comment(ref, body) {
 					const [repo, number] = ref.split("#");
 					const [owner, repository] = repo!.split("/");

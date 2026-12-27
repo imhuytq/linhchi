@@ -13,14 +13,12 @@ export interface Profile {
 	calls: { self: string; owner: string };
 	/** An IANA name, such as Asia/Ho_Chi_Minh. */
 	timeZone: string;
-	/** When the owner may be disturbed: days with 0 for Sunday, and hours as 09:00. */
+	/** When the owner may be disturbed: days with 0 for Sunday, and hours as 09:00. All of a day is 00:00 to 24:00. */
 	workdays: number[];
 	opens: string;
 	closes: string;
 	/** Anything else the assistant should always know, in the owner's words. */
 	about: string;
-	/** What to write on a pull request to have bots review it. Empty: no such button. */
-	reviewBots: string;
 }
 
 const KEY = "profile";
@@ -32,11 +30,10 @@ export const DEFAULT: Profile = {
 	language: locale.startsWith("vi") ? "vi" : "en",
 	calls: { self: "em", owner: "anh" },
 	timeZone,
-	workdays: [1, 2, 3, 4, 5],
-	opens: "09:00",
-	closes: "18:00",
+	workdays: [0, 1, 2, 3, 4, 5, 6],
+	opens: "00:00",
+	closes: "24:00",
 	about: "",
-	reviewBots: "@claude review",
 };
 
 let current = DEFAULT;
@@ -96,9 +93,8 @@ const CHECKS: { [K in keyof Profile]: (value: unknown) => Profile[K] | undefined
 			? [...new Set(v as number[])].sort()
 			: undefined,
 	opens: (v) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(String(v)) ? String(v) : undefined),
-	closes: (v) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(String(v)) ? String(v) : undefined),
+	closes: (v) => (/^(([01]\d|2[0-3]):[0-5]\d|24:00)$/.test(String(v)) ? String(v) : undefined),
 	about: (v) => text(v, 4000, 0),
-	reviewBots: (v) => text(v, 200, 0),
 };
 
 /** `base` with the given fields changed, or the first field that cannot be used. */

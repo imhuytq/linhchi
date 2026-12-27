@@ -215,13 +215,14 @@ export class Telegram implements ChannelPart {
 			await assistant.reset(homeOf(ctx.msg));
 			await ctx.reply(words().fresh, target(homeOf(ctx.msg)).topic);
 		});
-		bot.command(["notices", "thongbao"], async (ctx) => {
-			await assistant.setNotices(homeOf(ctx.msg));
-			await ctx.reply(words().notices, target(homeOf(ctx.msg)).topic);
-		});
 		bot.command(["close", "dong"], async (ctx) => {
 			const home = homeOf(ctx.msg);
 			await ctx.reply(await assistant.closeTopic(home), target(home).topic);
+		});
+		// Without a name of the owner's, the first message gives it one.
+		bot.on("message:forum_topic_created", async (ctx) => {
+			const { name: title, is_name_implicit: isMadeUp } = ctx.msg.forum_topic_created;
+			if (!isMadeUp) await assistant.renameTopic(homeOf(ctx.msg), title);
 		});
 		bot.on("message:forum_topic_edited", async (ctx) => {
 			const title = ctx.msg.forum_topic_edited.name;

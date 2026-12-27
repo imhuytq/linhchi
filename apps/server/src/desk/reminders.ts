@@ -43,10 +43,10 @@ export class Reminders {
 			}
 		if (message?.answered) return say().outcomes.reaction(inbox!.service);
 		const refs = pullsOf(item.refs);
-		if (!["review", "ops"].includes(item.kind) || refs.length === 0) return undefined;
+		if (item.kind !== "review" || refs.length === 0) return undefined;
 		try {
 			const reasons = await Promise.all(
-				refs.map(async (r) => (await this.#o.code.for(r))?.settled(r, item.created_at, item.kind === "review")),
+				refs.map(async (r) => (await this.#o.code.for(r))?.settled(r, item.created_at, true)),
 			);
 			return reasons.every(Boolean) ? reasons.join(", ") : undefined;
 		} catch (error) {
@@ -84,7 +84,7 @@ export class Reminders {
 		await this.#o.cards.summarise(waiting, now);
 		for (const i of waiting) {
 			const count = i.reminders + 1;
-			this.#desk.setReminder(i.id, nextReminder(i.kind, i.urgent, count, now), count);
+			this.#desk.setReminder(i.id, nextReminder(i.urgent, count, now), count);
 		}
 		log("desk.reminded", { requests: waiting.length });
 	}

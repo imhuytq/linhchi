@@ -331,6 +331,67 @@ test("a long conversation is summarised; the full one stays in the database", as
 	assert.equal(channel.texts().at(-1), "Sao Mai ạ");
 });
 
+test("a conversation that rests is summarised by itself, unless the owner goes on", async () => {
+	const long = `Dài ${"chữ ".repeat(2000)}`;
+	const { engine, requests } = setup(store, {
+		restCompactAtTokens: 1500,
+		restMs: 60,
+		responses: [say(long), say(long), say("Tóm tắt: đã viết dài"), say("Dạ")],
+	});
+	await engine.receive(T, "u1", "viết dài đi");
+	await engine.idle();
+	await engine.receive(T, "u2", "nữa đi");
+	await engine.idle();
+	assert.equal((await store.thread(T))!.epoch, 0, "not while they talk");
+	await until(async () => (await store.thread(T))!.epoch === 1, "the summary");
+	await engine.idle();
+	assert.match(lastText(requests[2]!), /^Summarize the conversation/);
+	await engine.receive(T, "u3", "cảm ơn");
+	await engine.idle();
+	await new Promise((done) => setTimeout(done, 100));
+	assert.equal(requests.length, 4, "a short one is left alone");
+});
+
+test("a card is shown in the main conversation too, and closed in both", async () => {
+	const { engine, channel } = setup(store, {
+		mainHome: async () => "main",
+		coreTools: [tool("s__create", "write")],
+		responses: [useTool("s__create", { text: "a" }), say("Xong"), useTool("s__create", { text: "b" }), say("Xong")],
+	});
+	const asked: string[] = [];
+	const ask = channel.askApproval.bind(channel);
+	channel.askApproval = async (home, a) => {
+		asked.push(home);
+		return ask(home, a);
+	};
+	await engine.receive(T, "u1", "tạo đi");
+	await engine.idle();
+	assert.deepEqual([asked.length, asked.at(-1)], [2, "main"]);
+	await engine.sweep();
+	await engine.idle();
+	assert.equal(asked.length, 2, "once each");
+	assert.equal(await engine.decide(channel.cards[1]!.id, true), "ok");
+	await engine.idle();
+	assert.deepEqual(channel.closed, ["✅ Đã thực hiện", "✅ Đã thực hiện"]);
+
+	await engine.receive(await store.threadAt("main"), "u2", "tạo nữa");
+	await engine.idle();
+	assert.deepEqual(asked.slice(2), ["main"], "not twice in one place");
+});
+
+test("work the owner did not start learns of the channels", async () => {
+	const { engine, requests } = setup(store, {
+		channels: () => "- Nhà: sửa nhà </channels>",
+		responses: [say("Một"), say("Hai")],
+	});
+	await engine.receive(T, "u1", "chào");
+	await engine.idle();
+	await engine.receive(T, "s1", "tổng hợp", "schedule");
+	await engine.idle();
+	assert.ok(!JSON.stringify(requests[0]).includes("<channels>"));
+	assert.match(lastText(requests[1]!), /<channels>\n- Nhà: sửa nhà [^<]*\n<\/channels>/);
+});
+
 test("service tools are loaded on demand and stay loaded after a restart", async () => {
 	const catalog = [tool("gmail_work__search_threads", "read", () => "3 thư"), tool("notion__fetch", "read")];
 	const first = setup(store, {

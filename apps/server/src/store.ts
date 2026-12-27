@@ -14,7 +14,7 @@ export interface ThreadSummary {
 	id: string;
 	home: string | null;
 	title: string | null;
-	/** The piece of work it is about. */
+	/** The channel it is. */
 	topic: number | null;
 	lastAt: Date | null;
 	pending: number;
@@ -77,6 +77,30 @@ export class Store {
 		await this.db.insert(threads).values({ id }).onConflictDoNothing();
 	}
 
+	/** The owner has seen what is there. */
+	async markSeen(threadId: string): Promise<void> {
+		await this.db.update(threads).set({ seen_at: NOW }).where(eq(threads.id, threadId));
+	}
+
+	/** What a conversation is about: its title, or how the owner began it. */
+	async subject(threadId: string): Promise<string> {
+		const [first] = await this.db
+			.select({ text: inbox.text })
+			.from(inbox)
+			.where(and(eq(inbox.thread_id, threadId), eq(inbox.origin, "owner")))
+			.orderBy(inbox.id)
+			.limit(1);
+		return (await this.thread(threadId))?.title ?? first?.text ?? "";
+	}
+
+	/** Shows a conversation at `home` from now on, in place of any other. */
+	async setHome(threadId: string, home: string): Promise<void> {
+		this.db.transaction((tx) => {
+			tx.update(threads).set({ home: null }).where(eq(threads.home, home)).run();
+			tx.update(threads).set({ home }).where(eq(threads.id, threadId)).run();
+		});
+	}
+
 	/** Which of these messages were received before. */
 	async received(sourceKeys: string[]): Promise<Set<string>> {
 		const rows = await this.db
@@ -92,6 +116,7 @@ export class Store {
 			.insert(inbox)
 			.values({ thread_id: threadId, source_key: sourceKey, text: nul(text), origin })
 			.onConflictDoNothing({ target: inbox.source_key });
+		if (changes === 1 && origin === "owner") await this.markSeen(threadId);
 		return changes === 1;
 	}
 
@@ -331,15 +356,15 @@ export class Store {
 		return rows.map((r) => r.thread_id);
 	}
 
-	/** For a screen: newest first, titled by the piece of work or the first message when it has no title. */
+	/** For a screen: newest first, titled by its channel or the first message when it has no title. */
 	async listThreads(limit: number): Promise<ThreadSummary[]> {
 		type Row = Omit<ThreadSummary, "lastAt"> & { last_at: number | null };
 		const rows = this.db.all<Row>(sql`
 			select t.id, t.home, p.id as topic,
 				(select created_at from messages where thread_id = t.id order by id desc limit 1) as last_at,
-				coalesce(t.title, p.title, (select substr(text, 1, 80) from inbox where thread_id = t.id and origin = 'owner' order by id limit 1)) as title,
+				coalesce(p.title, t.title, (select substr(text, 1, 80) from inbox where thread_id = t.id and origin = 'owner' order by id limit 1)) as title,
 				(select count(*) from approvals where thread_id = t.id and state = 'pending') as pending
-			from threads t left join topics p on p.home = t.home
+			from threads t left join topics p on p.thread_id = t.id
 			order by coalesce(last_at, t.created_at) desc limit ${limit}`);
 		return rows.map(({ last_at, ...t }) => ({ ...t, lastAt: last_at === null ? null : new Date(last_at) }));
 	}

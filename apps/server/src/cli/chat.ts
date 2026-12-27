@@ -27,7 +27,7 @@ const channel: ChannelPart = {
 };
 const app = await createApp(db, channel);
 await app.start();
-const thread = await app.engine.threadAt("terminal:main");
+const thread = await app.mainThread();
 const { chat, yes, no } = say().cli;
 console.log(chat(me().assistant));
 const input = createInterface({ input: process.stdin });

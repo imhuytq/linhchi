@@ -46,7 +46,7 @@ const app = (options: Parameters<typeof setup>[1]) => {
 	const parts = setup(store, options);
 	return {
 		...parts,
-		app: { engine: parts.engine, store, accounts, noticeThread: () => parts.engine.threadAt("notices") },
+		app: { engine: parts.engine, store, accounts, mainThread: () => parts.engine.threadAt("notices") },
 	};
 };
 const say = (text: string) => fauxAssistantMessage(text);
@@ -186,7 +186,6 @@ test("the page is served with a strict policy, and only next to the API", async 
 	assert.equal((await createHttp(local, a).request("/api/none", bearer)).status, 404);
 	assert.deepEqual(await (await createHttp(local, a).request("/api/desk", bearer)).json(), {
 		on: false,
-		topics: [],
 		requests: [],
 	});
 });

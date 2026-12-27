@@ -1,4 +1,4 @@
-import type { DeskButton, DeskInfo, TopicDetail } from "@linhchi/api";
+import type { ClosedRequest, DeskButton, DeskInfo, TopicList } from "@linhchi/api";
 import type { AccountStore } from "../accounts/account-store.ts";
 import type { CodeHosts } from "../accounts/code-hosts.ts";
 import type { Classify } from "../engine/ask.ts";
@@ -9,21 +9,21 @@ import type { Board, Heard, Inbox } from "../plugin.ts";
 import { pullsOf } from "../refs.ts";
 import type { Store } from "../store.ts";
 import { when } from "../time.ts";
-import { type CatalogTool, textResult } from "../tools.ts";
+import type { CatalogTool } from "../tools.ts";
 import { Cards, waited } from "./cards.ts";
-import type { DeskStore, Item, Topic } from "./desk-store.ts";
+import { type DeskStore, type Item, MAIN, type Topic } from "./desk-store.ts";
 import { habitCard, habitTool, learn } from "./habits.ts";
 import { Intake } from "./intake.ts";
-import { choices, overview, topicDetail } from "./overview.ts";
+import { choices, recent, requests, topicInfo } from "./overview.ts";
 import { Reminders } from "./reminders.ts";
-import { askAgain, askBots, Replies } from "./replies.ts";
-import type { RequestKind } from "./triage.ts";
+import { Replies } from "./replies.ts";
+import { requestTool, topicTools } from "./tools.ts";
 import { isWorkTime, workTime } from "./worktime.ts";
 
 const MINUTE = 60_000;
 const LEARNED = "habits_learned";
 /** What a button carries: kind, action, number, and for some where to. */
-export const BUTTON = /^(item|draft|habit):([a-z]+):(\d{1,9})(?::(\d{1,9}|new))?$/;
+export const BUTTON = /^(item|draft|habit|topic):([a-z]+):(\d{1,9})(?::(\d{1,9}|new))?$/;
 
 export interface DeskOptions {
 	search: Search;
@@ -36,15 +36,18 @@ export interface DeskOptions {
 	/** The open accounts whose inboxes are followed. */
 	followed(): Promise<string[]>;
 	/** Without a host for it, a review is only known to be done from what people write. */
-	code: Pick<CodeHosts, "for">;
+	code: Pick<CodeHosts, "for" | "any">;
 	classify: Classify;
-	notify(text: string): Promise<void>;
+	/** The conversation where everything comes together. */
+	mainThread(): Promise<string>;
+	/** Shows a text in a conversation. */
+	notify(threadId: string, text: string): Promise<void>;
 }
 
 /**
- * Follows what people write to the owner: files what is new under the piece of work it belongs to, keeps a card for every
- * request that waits for them, and reminds them until it is settled. Work is one, wherever people write about it, so all
- * inboxes share the same topics.
+ * Keeps the channels, and follows what people write to the owner: files what is new in the channel where it belongs, keeps
+ * a card for every request that waits for them, and reminds them until it is settled. A matter is one, wherever people
+ * write about it, so all inboxes share the same channels.
  *
  * A model without tools reads the messages and only labels them. Code decides where things go, takes links and names
  * from the messages themselves, and does all reminding.
@@ -63,23 +66,21 @@ export class Desk {
 	constructor(options: DeskOptions) {
 		this.#o = options;
 		this.#desk = options.desk;
-		this.#cards = new Cards(options);
+		this.#cards = new Cards({
+			...options,
+			mainHome: async () => (await options.store.thread(await options.mainThread()))?.home ?? null,
+			notify: async (text) => options.notify(await options.mainThread(), text),
+		});
 		this.#intake = new Intake({ ...options, changed: (item, card) => this.#cards.refresh(item, card) });
 		this.#replies = new Replies({
 			...options,
-			post: async (topic, card, silent) =>
-				this.#cards.post(
-					(topic !== null && this.#desk.topic(topic)) || this.#desk.fixedTopic("question"),
-					card,
-					silent,
-				),
-			edit: (home, ref, card) => this.#cards.edit(home, ref, card),
+			cards: this.#cards,
 			changed: (item) => this.#cards.refresh(item),
 		});
 		this.#reminders = new Reminders({ ...options, cards: this.#cards, replies: this.#replies });
 	}
 
-	/** Calls `listener` when requests, topics or drafts may have changed; returns a function that ends it. */
+	/** Calls `listener` when requests, channels or drafts may have changed; returns a function that ends it. */
 	subscribe(listener: () => void): () => void {
 		this.#listeners.add(listener);
 		return () => this.#listeners.delete(listener);
@@ -172,6 +173,7 @@ export class Desk {
 		const [, kind, action, id, to] = BUTTON.exec(data) ?? [];
 		if (!kind || !action || !id) return Promise.resolve(say().desk.unknownButton);
 		if (kind === "item") return this.press(action, Number(id), to, now);
+		if (kind === "topic") return this.#telling(() => this.#answerProposal(action, Number(id), now));
 		if (kind === "draft") return this.#telling(() => this.#replies.press(action, Number(id), now));
 		return this.#telling(() => this.#answerHabit(action, Number(id)));
 	}
@@ -187,6 +189,18 @@ export class Desk {
 		const habit = this.#desk.setHabit(id, { ...old, state: action === "yes" ? "active" : "off" });
 		if (habit) await this.#cards.edit(habit.card_home, habit.card_ref, habitCard(habit));
 		return action === "yes" ? say().desk.habitYes : say().desk.habitNo;
+	}
+
+	/** Makes a channel of what was proposed, or never asks again. */
+	async #answerProposal(action: string, id: number, now: Date): Promise<string> {
+		const isYes = action === "make";
+		const topic = isYes ? this.#desk.makeChannel(id) : this.#desk.refuseIdea(id);
+		if (!topic) return say().desk.answered;
+		await this.#cards.edit(topic.card_home, topic.card_ref, this.#cards.proposal(topic));
+		if (!isYes) return say().desk.notMade;
+		for (const item of this.#desk.openRequests(topic.id)) await this.#cards.refresh(item);
+		await this.#cards.show(now);
+		return say().desk.made(topic.title);
 	}
 
 	/** A button on a card, or the same asked for in chat. Returns what to tell the owner. */
@@ -211,16 +225,11 @@ export class Desk {
 		if (action === "bots" || action === "again") {
 			const ref = pullsOf(item.refs)[Number(to ?? 0)];
 			if (!ref) return words.noPull;
-			return this.#replies.askBots(item, ref, action === "again" ? askAgain() : askBots(), now);
+			return this.#replies.askBots(item, ref, action === "again", now);
 		}
-		if (action === "approved" || action === "ask") {
-			if (action === "ask" && !item.ask_back) return words.noQuestion;
-			await this.#replies.draft(
-				item,
-				action === "ask" ? item.ask_back : "approved",
-				action === "ask" ? "them" : "done",
-				now,
-			);
+		if (action === "answer" || action === "ask") {
+			if (!item.ask_back) return words.nothingToSay;
+			await this.#replies.draft(item, item.ask_back, action === "ask" ? "them" : "done", now);
 			return words.drafted;
 		}
 		if (action === "wrong") {
@@ -240,27 +249,31 @@ export class Desk {
 			return "";
 		}
 		if (action !== "to" || !to) return words.unknownButton;
-		const topic = to === "new" ? this.#desk.createTopic(item.title, item.summary) : this.#desk.topic(Number(to));
-		if (!topic || topic.closed) return words.noTopic;
-		const moved = this.#desk.moveItem(id, topic.id);
+		const target = to === "new" ? this.#desk.createTopic(item.title, "") : this.#desk.topic(Number(to));
+		const isMain = Number(to) === MAIN;
+		if (!isMain && target?.state !== "open") return words.noTopic;
+		const title = isMain ? say().everything : target!.title;
+		const topicId = isMain ? null : target!.id;
+		const wasIn = this.#desk.isInChannel(item.topic_id) ? this.#desk.topic(item.topic_id!)!.title : "";
+		const moved = this.#desk.moveItem(id, topicId);
 		if (!moved) return words.handled;
-		this.#desk.bind(item.refs, item.place_key, topic.fixed ? null : topic.id);
-		this.#desk.touchTopic(topic.id, "");
-		await this.#cards.refresh(item, {
-			text: words.movedCard(item.summary, topic.title),
-			links: await this.#cards.links(item),
-		});
+		this.#desk.bind(item.refs, item.place_key, topicId);
+		if (wasIn && topicId !== item.topic_id)
+			await this.#cards.edit(item.card_home, item.card_ref, {
+				text: words.movedCard(item.summary, title),
+				links: await this.#cards.links(item),
+			});
+		await this.#cards.refresh(moved);
 		await this.#cards.show(now);
-		const from = item.topic_id === null ? "" : (this.#desk.topic(item.topic_id)?.title ?? "");
-		await this.#corrected(item, words.movedReason(from, topic.title));
-		return words.moved(topic.title);
+		await this.#corrected(item, words.movedReason(wasIn, title));
+		return words.moved(title);
 	}
 
 	async #corrected(item: Item, what: string): Promise<void> {
-		this.#desk.addCorrection(`[${say().topics[item.kind as RequestKind]}] ${item.asked_by}: ${item.summary} → ${what}`);
+		this.#desk.addCorrection(`${item.asked_by}: ${item.summary} → ${what}`);
 	}
 
-	/** Once a working day: asks the owner about habits that show in the corrections. */
+	/** Once a day: asks the owner about habits that show in the corrections. */
 	async #learn(now: Date): Promise<void> {
 		if (!isWorkTime(now)) return;
 		const last = await this.#o.store.setting<string>(LEARNED);
@@ -271,7 +284,7 @@ export class Desk {
 		}
 		for (const habit of this.#desk.habits()) {
 			if (habit.state !== "proposed" || habit.card_ref) continue;
-			const shown = await this.#cards.post(this.#desk.fixedTopic("habits"), habitCard(habit), true);
+			const shown = await this.#cards.post(null, habitCard(habit), true);
 			if (shown) this.#desk.setHabitCard(habit.id, shown.home, shown.ref);
 		}
 	}
@@ -279,7 +292,23 @@ export class Desk {
 	// For a screen
 
 	async overview(): Promise<DeskInfo> {
-		return { on: (await this.#o.followed()).length > 0, ...(await overview(this.#desk, this.#cards)) };
+		return { on: (await this.#o.followed()).length > 0, requests: await requests(this.#desk, this.#cards) };
+	}
+
+	async topics(): Promise<TopicList> {
+		const main = await this.#o.mainThread();
+		return {
+			main: { thread: main, news: this.#desk.newsOfMain(main) },
+			topics: this.#desk.allTopics().map(topicInfo),
+			proposals: this.#desk
+				.proposals()
+				.map(({ id, title, about, mentions }) => ({ id, title, about, mentions: Math.max(mentions, 0) })),
+		};
+	}
+
+	/** What was settled or noted in a channel; 0: in the main conversation. */
+	recent(topicId: number): ClosedRequest[] {
+		return recent(this.#desk, topicId);
 	}
 
 	/** Where a request could go instead. */
@@ -287,56 +316,142 @@ export class Desk {
 		return choices(this.#desk, this.#cards, id);
 	}
 
-	topic(id: number): Promise<TopicDetail | undefined> {
-		return topicDetail(this.#desk, id, (home) => this.#o.store.threadAt(home));
+	// Channels
+
+	/** Undefined when there is one of that name already. */
+	createTopic(title: string, about: string): Promise<Topic | undefined> {
+		return this.#telling(async () =>
+			this.#desk.topicNamed(title) ? undefined : this.#desk.createTopic(title.trim(), about.trim()),
+		);
+	}
+
+	/** Undefined when it does not exist, or when another one has that name. */
+	changeTopic(id: number, change: { title?: string; about?: string }): Promise<Topic | undefined> {
+		return this.#telling(async () => {
+			const twin = change.title ? this.#desk.topicNamed(change.title) : undefined;
+			if (!this.#desk.isInChannel(id) || (twin && twin.id !== id)) return undefined;
+			return this.#desk.changeTopic(id, change);
+		});
+	}
+
+	/** Asks the owner whether to make a channel. False when it exists or was refused. */
+	proposeTopic(title: string, about: string, now = new Date()): Promise<boolean> {
+		return this.#telling(async () => {
+			const name = title.trim().toLowerCase();
+			const known = this.#desk.ideas(100).find((t) => t.title.toLowerCase() === name);
+			if (this.#desk.topicNamed(title) || (known && known.state !== "idea")) return false;
+			if (known) this.#desk.makeProposal(known.id);
+			else this.#desk.addIdea(title.trim(), about.trim(), "proposed");
+			await this.#cards.show(now);
+			return true;
+		});
+	}
+
+	/** Nothing new comes in any more, and what still waits goes back to the main conversation. */
+	closeTopic(id: number, now = new Date()): Promise<void> {
+		return this.#telling(async () => {
+			const topic = this.#desk.topic(id);
+			if (topic?.state !== "open") return;
+			for (const old of this.#desk.closeTopic(id)) {
+				await this.#cards.edit(old.card_home, old.card_ref, {
+					text: say().desk.movedCard(old.summary, say().everything),
+				});
+				const item = this.#desk.item(old.id);
+				if (item) await this.#cards.refresh(item);
+			}
+			await this.#cards.show(now);
+		});
+	}
+
+	reopenTopic(id: number): Promise<void> {
+		return this.#telling(async () => this.#desk.reopenTopic(id));
+	}
+
+	topicOf(threadId: string): Topic | undefined {
+		return this.#desk.topicOf(threadId);
+	}
+
+	/**
+	 * The owner writes in this conversation. In a chat app they open a topic just by writing in it, so it becomes a
+	 * channel then; one that was closed is used again. `isChannel`: it is a topic of a chat app. `title`: for a new one.
+	 */
+	async entered(threadId: string, isChannel: boolean, title: string): Promise<void> {
+		const topic = this.#desk.topicOf(threadId);
+		if (topic?.state === "closed") await this.reopenTopic(topic.id);
+		if (topic || !isChannel) return;
+		// A topic from before there were channels has a beginning already.
+		const [first = ""] = ((await this.#o.store.subject(threadId)) || title).trim().split("\n");
+		await this.#telling(async () =>
+			this.#desk.createTopic(first.slice(0, 60).toWellFormed() || say().newChannel, "", threadId),
+		);
+	}
+
+	async rename(threadId: string, title: string): Promise<void> {
+		const topic = this.#desk.topicOf(threadId);
+		if (!topic) await this.entered(threadId, true, title);
+		else
+			await this.#telling(async () => this.#desk.changeTopic(topic.id, { title: title.slice(0, 60).toWellFormed() }));
 	}
 
 	// For conversations with the owner
 
-	/** What is going on in the topic a conversation belongs to, for the model; "" elsewhere. */
-	async brief(threadId: string, now = new Date()): Promise<string> {
-		const topic = await this.#topicOf(threadId);
-		if (!topic) return "";
-		const open = this.#desk.openRequests(topic.id);
-		const recent = this.#desk.recent(topic.id, 8);
-		const drafts = (await Promise.all(open.map((i) => this.#desk.shownDrafts(i.id)))).flat();
+	/**
+	 * What is going on in the channel of a conversation, for the model. In the main conversation: what waits there, and
+	 * the requests that `text` names, wherever they are. "" when there is nothing to say.
+	 */
+	async brief(threadId: string, text = "", now = new Date()): Promise<string> {
+		const topic = this.#desk.topicOf(threadId);
+		const isMain = !topic && threadId === (await this.#o.mainThread());
+		if (!topic && !isMain) return "";
+		const here = this.#desk.openRequests(topic?.id ?? MAIN).slice(topic ? -20 : -10);
+		const named = [...text.matchAll(/\bR(\d{1,9})\b/g)].flatMap((m) => this.#desk.item(Number(m[1])) ?? []);
+		const open = [...new Map([...here, ...named].map((i) => [i.id, i])).values()].sort((a, b) => a.id - b.id);
+		const past = topic ? this.#desk.recent(topic.id, 8).reverse() : [];
+		const drafts = open.flatMap((i) => this.#desk.shownDrafts(i.id));
 		const where = (i: Item) => `account=${i.account} channel_id=${i.channel} thread_ts=${i.thread_ts ?? i.message_ts}`;
 		const describe = (i: Item) =>
 			`${i.asked_by}, ${i.place_label}, ${when(i.created_at)}: ${i.summary} | ${where(i)} ${i.refs.join(" ")}`;
+		const state = (i: Item) => {
+			const from =
+				topic || !this.#desk.isInChannel(i.topic_id) ? "" : `, channel “${this.#desk.topic(i.topic_id!)!.title}”`;
+			return i.state === "open" ? `(for ${waited(i.created_at, now)}${from})` : `(over: ${i.outcome}${from})`;
+		};
+		const exact = (i: Item) => `Exact text: ${i.excerpt}${i.detail ? `\n${i.detail}` : ""}`;
 		return [
-			`Topic: ${topic.title}. ${topic.about}`,
-			"Waiting for the owner:",
+			...(topic ? [`Channel: ${topic.title}. ${topic.about}`] : []),
 			...(open.length > 0
-				? open
-						.slice(-20)
-						.map(
-							(i) =>
-								`R${i.id} (for ${waited(i.created_at, now)}) ${describe(i)}\nExact text: ${i.excerpt}${i.detail ? `\n${i.detail}` : ""}`,
-						)
-				: ["(none)"]),
+				? ["Waiting for the owner:", ...open.map((i) => `R${i.id} ${state(i)} ${describe(i)}\n${exact(i)}`)]
+				: []),
 			...drafts.map((d) => `A message written for R${d.item_id}, which the owner has not sent: ${d.text}`),
-			...(recent.length > 0 ? ["Lately:", ...recent.reverse().map((i) => `- ${describe(i)} (${i.outcome})`)] : []),
+			...(past.length > 0
+				? ["Lately:", ...past.map((i) => `- ${describe(i)}${i.outcome ? ` (${i.outcome})` : ""}`)]
+				: []),
 		].join("\n");
 	}
 
-	async #topicOf(threadId: string): Promise<Topic | undefined> {
-		const home = (await this.#o.store.thread(threadId))?.home;
-		return home ? this.#desk.topicAt(home) : undefined;
+	/** The channels by what belongs in them, for work that the owner did not start; "" when there are none. */
+	list(): string {
+		return this.#desk
+			.openTopics()
+			.map((t) => `- ${t.title}${t.about ? `: ${t.about}` : ""}`)
+			.join("\n");
 	}
 
 	/** Which request a card shows, when the owner replies to that card. */
 	async requestAt(home: string, ref: string): Promise<number | undefined> {
-		const item = this.#desk.itemAt(home, ref);
-		if (!item) return this.#desk.draftAt(home, ref)?.item_id;
+		const [kind, id] = this.#desk.copies.at(home, ref)?.split(":") ?? [];
+		const item = kind === "item" ? this.#desk.item(Number(id)) : this.#desk.itemAt(home, ref);
+		if (!item) return (kind === "draft" ? this.#desk.draft(Number(id)) : this.#desk.draftAt(home, ref))?.item_id;
 		return item.kind === "note" ? undefined : item.id;
 	}
 
-	/** A line for the approval card when a message goes somewhere this topic has nothing to do with. */
+	/** A line for the approval card when a message goes somewhere this channel has nothing to do with. */
 	async warning(threadId: string, tool: CatalogTool, args: Record<string, unknown>): Promise<string> {
 		const channel = tool.account && this.#o.inbox(tool.account)?.destination?.(tool.name, args);
 		if (!channel) return "";
-		const topic = await this.#topicOf(threadId);
-		if (!topic || this.#desk.cameFrom(topic.id, tool.account!, channel)) return "";
+		const topic = this.#desk.topicOf(threadId);
+		// Where no request came in, there is nothing to compare with.
+		if (!topic || !this.#desk.hasRequests(topic.id) || this.#desk.cameFrom(topic.id, tool.account!, channel)) return "";
 		return say().desk.elsewhere(topic.title);
 	}
 
@@ -355,65 +470,11 @@ export class Desk {
 			.join("\n");
 	}
 
-	rename(home: string, title: string): Promise<void> {
-		return this.#telling(async () => this.#desk.renameTopic(home, title));
-	}
-
-	/** Ends a piece of work: nothing new is filed under it, and what still waits in it is dropped. */
-	closeTopic(home: string): Promise<string> {
-		return this.#telling(() => this.#closeTopic(home));
-	}
-
-	async #closeTopic(home: string): Promise<string> {
-		const topic = this.#desk.topicAt(home);
-		if (!topic) return say().desk.notATopic;
-		if (topic.fixed) return say().desk.fixedTopic;
-		this.#desk.closeTopic(topic.id);
-		for (const { id } of this.#desk.openRequests(topic.id)) {
-			const item = this.#desk.closeItem(id, "dropped", say().desk.topicClosed);
-			if (item) await this.#cards.refresh(item);
-		}
-		return say().desk.closed;
-	}
-
-	/** Lets the owner close or move a request by saying so. Changes only the assistant's own list. */
-	tools(): CatalogTool[] {
-		return [this.#requestTool(), habitTool(this.#desk)];
-	}
-
-	#requestTool(): CatalogTool {
+	/** For the model. `reads`: whether messages of other people are read at all. */
+	tools(): { always: CatalogTool[]; reads: CatalogTool[] } {
 		return {
-			name: "update_request",
-			label: say().tools.updateRequest,
-			service: "core",
-			access: "direct",
-			ownerOnly: true,
-			description:
-				"Updates a request in your list (id R...), only when the owner says so: done = finished, drop = not needed, " +
-				"later = remind again later, move = put it under another topic. Sends nothing to anyone.",
-			parameters: {
-				type: "object",
-				properties: {
-					request: { type: "integer", description: "The number in its id R, such as 12" },
-					action: { type: "string", enum: ["done", "drop", "later", "move"] },
-					topic: { type: "string", description: "Only for move: the title of the topic, or 'new'" },
-				},
-				required: ["request", "action"],
-				additionalProperties: false,
-			},
-			execute: async (_id, args: { request: number; action: string; topic?: string }) => {
-				if (args.action !== "move") return textResult(await this.press(args.action, args.request));
-				const name = args.topic?.trim().toLowerCase() ?? "";
-				if (name === "new") return textResult(await this.press("to", args.request, "new"));
-				const topics = [
-					...this.#desk.workTopics(),
-					...(await Promise.all((["review", "ops", "question"] as const).map((k) => this.#desk.fixedTopic(k)))),
-				];
-				const topic = topics.find((t) => t.title.toLowerCase() === name);
-				if (!topic)
-					return textResult(`There is no such topic. These exist: ${topics.map((t) => t.title).join("; ")}`, true);
-				return textResult(await this.press("to", args.request, String(topic.id)));
-			},
+			always: topicTools(this, this.#desk, this.#o),
+			reads: [requestTool(this, this.#desk), habitTool(this.#desk)],
 		};
 	}
 }

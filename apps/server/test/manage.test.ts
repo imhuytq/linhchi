@@ -79,7 +79,7 @@ function open(over: Partial<Managed> = {}) {
 		...over,
 	};
 	const config = { host: "", port: 0, access: undefined, origins: [], apiToken: TOKEN };
-	const http = createHttp(config, { engine, store, noticeThread: async () => "t", managed });
+	const http = createHttp(config, { engine, store, mainThread: async () => "t", managed });
 	const headers = { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" };
 	const get = async (path: string) => (await http.request(`/api${path}`, { headers })).json() as Promise<any>;
 	const post = async (path: string, body: object = {}) => {

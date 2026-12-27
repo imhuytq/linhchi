@@ -11,7 +11,7 @@ export default definePlugin({
 	id: "slack",
 	title: "Slack",
 	about: {
-		en: "Reads your conversations, sorts requests into topics and reminds you; writes only after you approve",
+		en: "Reads your conversations, files requests into your channels and reminds you; writes only after you approve",
 		vi: "Đọc các cuộc trò chuyện, xếp việc vào topic và nhắc; chỉ gửi tin khi được duyệt",
 	},
 	help: {

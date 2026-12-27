@@ -75,7 +75,7 @@ test("a second round keeps what is there; a file can answer instead; what is wro
 	assert.equal((await run([], answers)).code, 0);
 	const token = secret("api-token");
 	assert.equal((await profile())!.owner, "Bình");
-	for (const bad of ["not json", "[]", { opens: "19:00" }, { language: "xx" }]) {
+	for (const bad of ["not json", "[]", { opens: "19:00", closes: "18:00" }, { language: "xx" }]) {
 		write(bad);
 		assert.equal((await run([], answers)).code, 1, JSON.stringify(bad));
 	}

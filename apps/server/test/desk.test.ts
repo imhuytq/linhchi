@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { fauxAssistantMessage as say } from "@earendil-works/pi-ai/providers/faux";
-import type { DeskInfo, TopicDetail } from "@linhchi/api";
+import type { ClosedRequest, DeskInfo, TopicList } from "@linhchi/api";
 import { AccountStore } from "../src/accounts/account-store.ts";
 import { createHttp } from "../src/channels/http.ts";
 import { Desk } from "../src/desk/desk.ts";
@@ -22,6 +22,8 @@ import { database, setup, tool } from "./helpers.ts";
 
 const ME = "U1";
 const MINUTE = 60_000;
+/** Where the main conversation is shown. */
+const HOME = "telegram:1:0";
 const START = new Date("2026-12-28T10:00:00+07:00"); // a Monday
 
 class FakeBoard implements Board {
@@ -131,9 +133,11 @@ let askedByHand: { at: Date; comment: string } | undefined;
 let acted: { to: string; text: string }[];
 let act: () => boolean;
 let images: number;
+let told: string[];
 let now: Date;
 
 const host = {
+	askReview: "@claude @codex review",
 	settled: async () => merged,
 	brief: async (ref: string) => `PR ${ref} “Đăng nhập”`,
 	comment: async (ref: string, text: string) => {
@@ -152,8 +156,9 @@ const make = () =>
 		accounts,
 		inbox: (account) => inboxes[account],
 		followed: async () => Object.keys(inboxes),
-		notify: async () => {},
-		code: { for: async () => host },
+		mainThread: () => store.threadAt(HOME),
+		notify: async (_thread, text) => void told.push(text),
+		code: { any: true, for: async () => host },
 		classify: async (_system, request, pictures = []) => {
 			images = pictures.length;
 			asked.push(request);
@@ -178,6 +183,7 @@ beforeEach(async () => {
 	bots = {};
 	askedByHand = undefined;
 	acted = [];
+	told = [];
 	act = () => true;
 	now = START;
 	desk = make();
@@ -191,7 +197,7 @@ const later = async (minutes: number) => {
 };
 const matter = (over: object) => ({
 	fit: "quick",
-	kind: "question",
+	kind: "request",
 	waiting: true,
 	title: "Việc A",
 	about: "làm A",
@@ -214,8 +220,9 @@ test("one card per request: news updates it, reminders follow, Minh's answer clo
 	assert.equal(asked.length, 0, "waits for the sender to finish");
 	answers.push([matter({ kind: "review", summary: "Bình nhờ review" })]);
 	await later(2);
-	assert.deepEqual(board.topics, ["Yêu cầu review"]);
+	assert.deepEqual(board.topics, [], "nothing makes a channel by itself");
 	const [card] = board.posts;
+	assert.equal(card!.home, HOME);
 	assert.equal(card!.silent, false);
 	assert.match(card!.card.text, /^R1\. 🔎 Bình nhờ review\nBình · Chat riêng với Bình/);
 	assert.deepEqual(card!.card.links!.map((l) => l.url).at(-1), PR);
@@ -261,71 +268,236 @@ test("before reminding, checks reactions and the pull request", async () => {
 	assert.equal(board.posts.length, 3, "nothing left to remind of");
 });
 
-test("work goes to its topic: by thread and pull request first, then by the model's opinion", async () => {
+test("a message goes to its channel: by thread and pull request first, then by the model's opinion", async () => {
+	const work = desks.createTopic("Tính năng A", "Mọi thứ về tính năng A");
 	const thread = slack.say("C1", now, "U2", `<@U1> tính năng A, ${PR}`, undefined, "channel");
-	answers.push([matter({ fit: "new", title: "Tính năng A", kind: "note", waiting: false })]);
+	answers.push([matter({ fit: "old", topic: "T1", kind: "note", waiting: false, about: "chuyện khác" })]);
 	await later(2);
+	assert.match(asked[0]!, /<channels>\nT1: Tính năng A\. Mọi thứ về tính năng A\n<\/channels>\n<ideas>\n\(none\)/);
+	assert.equal(desks.topic(1)!.about, "Mọi thứ về tính năng A", "what belongs there is for Minh to say");
 	assert.deepEqual(board.topics, ["Tính năng A"]);
+	assert.equal(board.posts.length, 1, "a note is not repeated in the main conversation");
 	assert.equal(board.posts[0]!.silent, true);
 	assert.equal(board.posts[0]!.card.buttons, undefined);
 
 	slack.say("C1", now, "U3", "tiếp theo thì sao?", thread, "channel");
 	answers.push([matter({ fit: "quick" })]);
 	await later(2);
-	assert.equal(board.posts[1]!.home, "telegram:1:1", "same thread");
+	const [, card, copy] = board.posts;
+	assert.deepEqual([card!.home, card!.silent], ["telegram:1:1", false], "same thread");
+	assert.deepEqual([copy!.home, copy!.silent], [HOME, true], "and once more where everything comes together");
+	assert.equal(copy!.card.text, `📁 Tính năng A\n${card!.card.text}`);
+	assert.equal(await desk.requestAt(HOME, copy!.ref), 2, "it can be answered there too");
+	await press(copy!.card, /✅ Xong$/);
+	assert.deepEqual(
+		board.edits.slice(-2).map((e) => [e.ref, /✅ Xong: anh báo xong/.test(e.card.text)]),
+		[card!.ref, copy!.ref].map((ref) => [ref, true]),
+		"settled in one place is settled in both",
+	);
+
 	slack.say("D1", now, "U2", `xem ${PR} nhé`);
 	answers.push([matter({ fit: "quick", kind: "review" })]);
 	await later(2);
-	assert.equal(board.posts[2]!.home, "telegram:1:1", "same pull request");
+	assert.equal(board.posts[3]!.home, "telegram:1:1", "same pull request");
 	slack.say("D2", now, "U3", "A chạy chưa?");
 	answers.push([matter({ fit: "old", topic: "T1" }), matter({ fit: "old", topic: "T99", summary: "bịa" })]);
 	await later(2);
-	assert.equal(board.posts[3]!.home, "telegram:1:1");
-	assert.equal(board.topics[1], "Cần trả lời", "a topic that does not exist is not believed");
+	assert.equal(board.posts[5]!.home, "telegram:1:1");
+	assert.equal(board.posts[7]!.home, HOME, "a channel that does not exist is not believed");
+	assert.deepEqual(board.topics, ["Tính năng A"]);
 
-	const { engine, requests } = setup(store, { responses: [say("ok")], brief: (id) => desk.brief(id, now) });
-	const id = await engine.threadAt("telegram:1:1");
+	const { engine, requests } = setup(store, {
+		responses: [say("ok"), say("ok"), say("ok")],
+		brief: (id, text) => desk.brief(id, text, now),
+	});
+	const id = work.thread_id!;
+	assert.equal(await engine.threadAt("telegram:1:1"), id);
 	await engine.receive(id, "k", "ừ, 3h nhé");
 	await engine.idle();
 	const heard = JSON.stringify(requests[0]);
-	assert.match(heard, /<requests>\\nTopic: Tính năng A/);
+	assert.match(heard, /<requests>\\nChannel: Tính năng A/);
 	assert.match(heard, new RegExp(`channel_id=C1 thread_ts=${thread}`));
 	const send = (channel_id: string) => desk.warning(id, tool("slack__slack_send_message", "write"), { channel_id });
 	assert.equal(await send("C1"), "");
 	assert.match(await send("C9"), /chưa từng xuất hiện/);
 	await engine.close(0);
+
+	const main = await desk.brief(await store.threadAt(HOME), "[↩ R4] ok", now);
+	assert.match(main, /R4 \(for \d+ phút, channel “Tính năng A”\)/, "what is named is told wherever it is");
+	assert.match(main, /R5 .*\n?.*bịa/);
+	assert.ok(!main.includes("R3 "));
 });
 
-test("asks when unsure, remembers the choice, and a closed topic takes nothing more", async () => {
-	await desks.createTopic("Tính năng A", "");
-	await desks.createTopic("Tính năng B", "");
+test("a matter without a channel stays in the main conversation, and one that keeps coming back is proposed", async () => {
+	const again = async (n: number, over: object) => {
+		slack.say(`D${n}`, now, "U2", `chuyển văn phòng ${n}`);
+		answers.push([matter({ title: "Chuyển văn phòng", summary: `hỏi ${n}`, about: "chuyển chỗ làm", ...over })]);
+		await later(2);
+	};
+	await again(1, { fit: "new" });
+	await again(2, { fit: "old", topic: "T1" });
+	assert.match(asked[1]!, /<channels>\n\(none\)\n<\/channels>\n<ideas>\nT1: Chuyển văn phòng/);
+	assert.ok(board.posts.every((p) => p.home === HOME));
+	assert.equal(board.posts.length, 2);
+	assert.equal((await desk.topics()).proposals.length, 0);
+	await again(3, { fit: "old", topic: "T1" });
+	const card = lastPost();
+	assert.match(
+		card.text,
+		/^💡 Chuyện này đã có 3 lần mà chưa có kênh\. Tạo kênh “Chuyển văn phòng” nhé\?\nchuyển chỗ làm$/,
+	);
+	assert.deepEqual((await desk.topics()).proposals, [
+		{ id: 1, title: "Chuyển văn phòng", about: "chuyển chỗ làm", mentions: 3 },
+	]);
+	assert.deepEqual((await desk.topics()).topics, [], "only Minh makes channels");
+	await later(1);
+	assert.equal(board.posts.length, 4, "asked once");
+
+	assert.equal(await press(card, /Tạo kênh/), "Đã tạo kênh “Chuyển văn phòng”");
+	const [made] = (await desk.topics()).topics;
+	assert.deepEqual([made!.title, made!.open], ["Chuyển văn phòng", 3], "what waits goes with it");
+	assert.equal(await press(card, /Không cần/), "Điều này đã được trả lời");
+	const before = board.posts.length;
+	await later(1);
+	assert.equal(
+		board.posts.slice(before).filter((p) => p.home === HOME).length,
+		0,
+		"nothing is shown twice in one place",
+	);
+});
+
+test("a proposal that was refused is never made again, also not by the assistant itself", async () => {
+	assert.equal(await desk.proposeTopic("Mua xe", "xem và mua xe", now), true);
+	assert.equal(await desk.proposeTopic("mua xe", "", now), false);
+	assert.equal(await press(lastPost(), /Không cần/), "Em sẽ không gợi ý kênh này nữa");
+	assert.match(board.edits.at(-1)!.card.text, /Không tạo kênh/);
+	assert.equal(await desk.proposeTopic("Mua xe", "", now), false);
+	for (const n of [1, 2, 3, 4]) {
+		slack.say(`D${n}`, now, "U2", "xe sao rồi");
+		answers.push([matter({ fit: "old", topic: "T1" })]);
+		await later(2);
+	}
+	assert.equal((await desk.topics()).proposals.length, 0);
+	assert.ok(board.posts.every((p) => p.home === HOME));
+});
+
+test("the model can look into channels and post there; what it makes, Minh asked for", async () => {
+	const tools = desk.tools().always;
+	const run = async (name: string, args: object) => {
+		const { content } = await tools.find((t) => t.name === name)!.execute("1", args as never);
+		return content.map((c) => ("text" in c ? c.text : "")).join("");
+	};
+	assert.match(await run("channels", { action: "list" }), /no channels yet/);
+	assert.match(await run("channels", { action: "create", channel: "Nhà", about: "sửa nhà" }), /Made the channel “Nhà”/);
+	assert.match(await run("channels", { action: "create", channel: "nhà" }), /already/);
+	const thread = desks.topicNamed("Nhà")!.thread_id!;
+	await store.enqueue(thread, "k", "thợ hẹn thứ sáu", "owner");
+	slack.say("D1", now, "U2", "thợ hỏi màu sơn");
+	answers.push([matter({ fit: "old", topic: "T1", summary: "thợ hỏi màu sơn" })]);
+	await later(2);
+	assert.match(
+		await run("channels", { action: "read", channel: "NHÀ" }),
+		/Channel: Nhà\. sửa nhà\n[\s\S]*thợ hỏi màu sơn/,
+	);
+	assert.match(await run("channels", { action: "list" }), /- Nhà: sửa nhà \| 1 waiting/);
+	assert.match(await run("post_in_channel", { channel: "Nhà", text: "Mai mưa" }), /sees it there/);
+	assert.deepEqual(told, ["Mai mưa"]);
+	assert.match(await run("post_in_channel", { channel: "Xe", text: "?" }), /no such channel.*Nhà/);
+	assert.match(await run("channels", { action: "change", channel: "Nhà", new_name: "Sửa nhà" }), /Sửa nhà: sửa nhà/);
+	assert.match(await run("channels", { action: "close", channel: "Sửa nhà" }), /Closed/);
+	assert.match(await run("post_in_channel", { channel: "Sửa nhà", text: "x" }), /no such channel/);
+	assert.equal(desks.item(1)!.topic_id, null, "what waited is in the main conversation again");
+	assert.deepEqual(
+		tools.map((t) => [t.name, t.ownerOnly === true, t.anytime === true]),
+		[
+			["channels", true, false],
+			["post_in_channel", false, true],
+		],
+	);
+});
+
+test("writing in a topic of a chat app makes it a channel, and in a closed one opens it again", async () => {
+	const own = await store.threadAt("telegram:1:7");
+	await desk.entered(own, true, "Kế hoạch đi Đà Lạt\nxem vé giúp anh");
+	assert.equal(desks.topicOf(own)!.title, "Kế hoạch đi Đà Lạt");
+	await desk.rename(own, "Đà Lạt");
+	await desk.closeTopic(1, now);
+	assert.equal(desks.topicOf(own)!.state, "closed");
+	await desk.entered(own, true, "à còn nữa");
+	assert.deepEqual([desks.topicOf(own)!.title, desks.topicOf(own)!.state], ["Đà Lạt", "open"]);
+	const chat = await store.threadAt("telegram:2:0");
+	await desk.entered(chat, false, "xin chào");
+	assert.equal(desks.topicOf(chat), undefined, "a chat that is no topic stays a conversation");
+});
+
+test("asks when unsure, remembers the choice, and a closed channel takes nothing more", async () => {
+	desks.createTopic("Tính năng A", "");
+	desks.createTopic("Tính năng B", "");
+	desks.createTopic("Tính năng C", "");
 	const thread = slack.say("C1", now, "U2", "<@U1> cái đó sao rồi?", undefined, "channel");
 	answers.push([matter({ fit: "unsure", candidates: ["T1", "T2", "T9"] })]);
 	await later(2);
-	const buttons = board.posts[0]!.card.buttons!.flat();
-	assert.deepEqual(
-		buttons.map((b) => b.label),
-		["Tính năng B", "Tính năng A", "Cần trả lời", "➕ Việc mới", "🗑 Bỏ qua"],
-	);
+	const card = board.posts[0]!;
+	assert.equal(card.home, HOME);
+	assert.match(card.card.text, /Việc này thuộc kênh nào\?$/);
+	assert.deepEqual(labels(card.card), [
+		"Tính năng A",
+		"Tính năng B",
+		"✅ Xong",
+		"⏰ Nhắc sau",
+		"🗑 Bỏ qua",
+		"📁 Đổi kênh",
+	]);
+	await press(card.card, /Đổi kênh/);
+	assert.deepEqual(labels(board.edits.at(-1)!.card), [
+		...["Tính năng A", "Tính năng B", "Tính năng C", "➕ Kênh mới", "↩️ Quay lại"],
+	]);
 	assert.match(await desk.press("to", 1, "2", now), /Tính năng B/);
-	assert.match(board.edits.at(-1)!.card.text, /Đã chuyển sang “Tính năng B”/);
-	const home = board.posts[1]!.home;
-	assert.equal(await desk.requestAt(home, "2"), 1);
+	assert.match(
+		board.edits.at(-1)!.card.text,
+		/^📁 Tính năng B\n/,
+		"the card in the main conversation says where it is",
+	);
+	const { home, ref } = board.posts[1]!;
+	assert.equal(home, "telegram:1:1");
+	assert.equal(board.posts.length, 2);
+	assert.equal(await desk.requestAt(home, ref), 1);
+	assert.equal(await desk.requestAt(HOME, card.ref), 1);
 
 	slack.say("C1", now, "U2", "nhắc lại nhé", thread, "channel");
 	answers.push([matter({ fit: "quick", summary: "Bình nhắc" })]);
 	await later(2);
 	assert.equal(board.posts[2]!.home, home);
 
-	assert.match(await desk.closeTopic(home), /đã đóng/);
-	assert.equal(await desk.openList(), "");
+	const copies = board.posts.filter((p) => p.home === HOME).length;
+	await desk.closeTopic(2, now);
+	assert.match(board.edits.map((e) => e.card.text).join("\n"), /Đã chuyển sang “Mọi thứ”/);
+	assert.equal((await desk.openList(now)).split("\n").length, 2, "what waits is not lost");
+	assert.equal(board.posts.filter((p) => p.home === HOME).length, copies, "it was there already");
 	slack.say("C1", now, "U2", "còn việc này", thread, "channel");
 	answers.push([matter({ fit: "quick" })]);
 	await later(2);
-	assert.notEqual(board.posts[3]!.home, home);
+	assert.equal(board.posts.at(-1)!.home, HOME);
+	assert.equal(await desk.press("done", 1), "Đã xong");
 	assert.equal(await desk.press("done", 1), "Việc này đã được xử lý");
 	assert.match(await desk.press("later", 3, undefined, now), /Em nhắc lại lúc/);
 	assert.equal(await desk.press("drop", 3), "Đã bỏ qua");
+});
+
+test("a request can leave its channel again", async () => {
+	desks.createTopic("Tính năng A", "");
+	slack.say("D1", now, "U2", "A chạy chưa?");
+	answers.push([matter({ fit: "old", topic: "T1" })]);
+	await later(2);
+	assert.equal(board.posts.length, 2);
+	await desk.press("move", 1, undefined, now);
+	assert.deepEqual(labels(board.edits.at(-1)!.card), ["Mọi thứ", "➕ Kênh mới", "↩️ Quay lại"]);
+	assert.match(await desk.press("to", 1, "0", now), /Mọi thứ/);
+	assert.equal(desks.item(1)!.topic_id, null);
+	assert.equal(board.posts.length, 2, "its card is in the main conversation already");
+	assert.match(await desk.press("to", 1, "new", now), /Việc A/);
+	assert.equal(desks.topicNamed("Việc A")!.state, "open");
+	assert.equal(board.posts.at(-1)!.home, "telegram:1:2");
 });
 
 test("what is not for Minh costs nothing", async () => {
@@ -350,12 +522,15 @@ test("failures lose nothing: the model, one bad conversation, Telegram, a delete
 	answers.push("không phải JSON");
 	await later(2);
 	assert.equal(board.posts.length, 1);
-	board.gone.add(board.posts[0]!.home);
+	const work = desks.createTopic("Việc nhà", "");
+	desks.setTopicHome(work.id, "telegram:1:50");
+	board.gone.add("telegram:1:50");
+	await desk.press("to", 1, String(work.id), now);
+	assert.deepEqual([board.topics, board.posts.at(-1)!.home], [["Việc nhà"], "telegram:1:1"], "the topic is made again");
 	answers.push("vẫn không", "chịu");
 	await later(2);
 	await later(3);
 	assert.match(board.posts.at(-1)!.card.text, /chưa phân loại được/);
-	assert.equal(board.topics.length, 2, "the topic is made again");
 	await later(5);
 	assert.equal(asked.length, 5);
 });
@@ -458,17 +633,20 @@ test("a review that Minh asked for on GitHub is followed too, one bot may stay s
 	assert.match(board.posts.map((p) => p.card.text).join("\n"), /chưa thấy bot nào trả lời/);
 });
 
-test("a deployment: Minh approves it there, and the answer is ready", async () => {
+test("something to do: Minh does it there, and the answer is ready", async () => {
 	slack.say("C1", now, "U3", "<@U1> approve deploy giúp em", undefined, "channel");
 	slack.say("D1", now, "U2", "approve giúp anh");
-	answers.push([matter({ kind: "ops", summary: "An nhờ" })], [matter({ kind: "ops", summary: "Bình nhờ" })]);
+	answers.push(
+		[matter({ summary: "An nhờ", reply: "approved" })],
+		[matter({ summary: "Bình nhờ", reply: "approved" })],
+	);
 	await later(2);
 	const [first, second] = [board.posts[0]!.card, board.posts[1]!.card];
-	await press(first, /Anh đã duyệt/);
+	await press(first, /✅ Xong, trả lời/);
 	assert.match(lastPost().text, /“approved”$/);
 	await press(lastPost(), /📨/);
 	assert.equal(acted.length, 1);
-	await press(second, /Anh đã duyệt/);
+	await press(second, /✅ Xong, trả lời/);
 	await press(lastPost(), /Không gửi/);
 	assert.equal(acted.length, 1);
 	assert.equal(await desk.openList(now), "", "both are settled");
@@ -476,9 +654,9 @@ test("a deployment: Minh approves it there, and the answer is ready", async () =
 
 test("a message that may have been sent is never sent again", async () => {
 	slack.say("D1", now, "U2", "approve giúp");
-	answers.push([matter({ kind: "ops" })]);
+	answers.push([matter({ reply: "approved" })]);
 	await later(2);
-	await press(lastPost(), /Anh đã duyệt/);
+	await press(lastPost(), /✅ Xong, trả lời/);
 	act = () => {
 		throw new Error("connection lost");
 	};
@@ -490,7 +668,7 @@ test("a message that may have been sent is never sent again", async () => {
 	assert.equal(acted.length, 1);
 	assert.match(await desk.openList(now), /R1/, "the request stays open");
 
-	await press(board.posts[0]!.card, /Anh đã duyệt/);
+	await press(board.posts[0]!.card, /✅ Xong, trả lời/);
 	await desks.moveDraft(2, "shown", "sending"); // and then the process died
 	desk = make();
 	await later(30 * 24 * 60);
@@ -525,14 +703,14 @@ test("this one: looks around for what is meant, says why, and asks when it canno
 	assert.ok(!card.links!.some((l) => l.url === PR));
 
 	slack.say("D2", now, "U3", "cái kia sao rồi anh");
-	answers.push([matter({ clear: false, ask_back: "Cái nào em nhỉ?" })]);
+	answers.push([matter({ clear: false, reply: "Cái nào em nhỉ?" })]);
 	await later(2);
 	assert.match(asked.at(-1)!, /<corrections>\n.*Bình.*không phải cái này/);
 	await press(lastPost(), /Hỏi lại/);
 	await press(lastPost(), /📨/);
 	assert.equal(acted[0]!.text, "Cái nào em nhỉ?");
 	slack.say("D2", now, "U3", PR);
-	answers.push([matter({ request: "R2", kind: "question", summary: "An hỏi PR 27", messages: [2] })]);
+	answers.push([matter({ request: "R2", kind: "request", summary: "An hỏi PR 27", messages: [2] })]);
 	await later(2);
 	assert.match(lastPost().text, /An hỏi PR 27/);
 	assert.ok(!lastPost().text.includes("chưa rõ") && lastPost().links!.some((l) => l.url === PR));
@@ -643,8 +821,9 @@ test("a link that comes later moves the request to its work", async () => {
 	slack.say("D1", now, "U2", PR);
 	answers.push([matter({ request: "R1", kind: "review", messages: [2] })]);
 	await later(2);
-	assert.deepEqual(board.topics, ["Yêu cầu review", "Tính năng A"]);
-	assert.match(board.edits.at(-1)!.card.text, /Em gửi lại thẻ mới/);
+	assert.deepEqual(board.topics, ["Tính năng A"]);
+	assert.match(board.edits.at(-1)!.card.text, /^📁 Tính năng A\n/);
+	assert.equal(lastPost().text.startsWith("R1."), true);
 	assert.ok(labels(lastPost()).includes("🤖 @claude @codex review"));
 });
 
@@ -668,7 +847,7 @@ test("habits are learned from corrections, count once Minh agrees, and can be to
 	assert.equal(await next(), "(none)");
 	assert.equal(await press(lastPost(), /Đúng/), "Em sẽ làm theo");
 	assert.equal(await next(), "Bình: rủ ăn trưa thì bỏ qua");
-	const habits = desk.tools().find((t) => t.name === "habits")!;
+	const habits = desk.tools().reads.find((t) => t.name === "habits")!;
 	await habits.execute("1", { action: "add", subject: "An", rule: "gọi là chị" });
 	await habits.execute("2", { action: "remove", id: 1 });
 	assert.equal(await next(), "An: gọi là chị");
@@ -682,7 +861,7 @@ test("old work is found again, however it is typed or called, and helps with the
 	answers.push([matter({ request: "R1", settled: true, result: "anh bảo xoá cookie" })]);
 	await later(2);
 	slack.say("C1", now, "U3", "<@U1> deploy giúp em", undefined, "channel");
-	answers.push([matter({ kind: "ops", summary: "An nhờ deploy đăng ký" })]);
+	answers.push([matter({ kind: "request", summary: "An nhờ deploy đăng ký" })]);
 	await later(2);
 	const tool = searchTool(new Search(base), async (i) => `https://slack/${i.id}`);
 	const find = async (args: object) => {
@@ -699,7 +878,7 @@ test("old work is found again, however it is typed or called, and helps with the
 	assert.match(await find({ query: "login zzz" }), /only some of the words match/);
 	assert.deepEqual(await ids({ person: "binh" }), [1]);
 	assert.deepEqual(await ids({ open: true }), [2]);
-	assert.deepEqual(await ids({ kind: "ops", person: "An" }), [2]);
+	assert.deepEqual(await ids({ kind: "request", person: "An" }), [2]);
 	assert.deepEqual(await ids({ query: "khong co gi" }), []);
 	const rows = sql("select date(max(created_at) / 1000, 'unixepoch', '+7 hours') d from items");
 	assert.deepEqual(await ids({ from: rows[0].d, to: rows[0].d }), [2, 1]);
@@ -724,22 +903,6 @@ test("old work is found again, however it is typed or called, and helps with the
 	assert.ok(!lastPost().text.includes("🕘"), "only one that was offered counts");
 });
 
-test("work left alone for months is offered again when its name comes up", async () => {
-	const old = await desks.createTopic("Đăng nhập bằng Google", "");
-	const closed = await desks.createTopic("Đăng nhập bằng Apple", "");
-	sql("update topics set active_at = active_at - 90 * 86400000, closed = id = ?", closed.id);
-	slack.say("D1", now, "U2", "hôm nay ăn gì bằng xe");
-	answers.push([]);
-	await later(2);
-	assert.ok(!asked.at(-1)!.includes("Google"), "one common word is not enough");
-	slack.say("D1", now, "U2", "dang nhap google lại lỗi rồi");
-	answers.push([matter({ fit: "old", topic: `T${old.id}` })]);
-	await later(2);
-	assert.match(asked.at(-1)!, /Đăng nhập bằng Google/);
-	assert.ok(!asked.at(-1)!.includes("Apple"));
-	assert.deepEqual(board.topics, ["Đăng nhập bằng Google"]);
-});
-
 test("the web page shows the same requests, presses the same buttons and sends the message as Minh changed it", async () => {
 	slack.say("D1", now, "U2", `review giúp ${PR}`);
 	answers = [[matter({ kind: "review", title: "Đăng nhập", ref: [PR], summary: "Bình nhờ review PR 27" })]];
@@ -748,14 +911,14 @@ test("the web page shows the same requests, presses the same buttons and sends t
 	const token = "t".repeat(40);
 	const http = createHttp(
 		{ host: "127.0.0.1", port: 0, access: undefined, origins: [], apiToken: token },
-		{ engine, store, desk, noticeThread: () => engine.threadAt("notices") },
+		{ engine, store, desk, mainThread: () => store.threadAt(HOME) },
 	);
 	const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
 	const get = async (path: string) => (await http.request(`/api${path}`, { headers })).json();
 	const post = async (path: string, body: object) =>
 		http.request(`/api${path}`, { method: "POST", headers, body: JSON.stringify(body) });
 
-	const { on, topics, requests } = (await get("/desk")) as DeskInfo;
+	const { on, requests } = (await get("/desk")) as DeskInfo;
 	assert.ok(on);
 	const [request] = requests;
 	assert.equal(requests.length, 1);
@@ -764,19 +927,37 @@ test("the web page shows the same requests, presses the same buttons and sends t
 		request!.buttons.map((b) => b.data),
 		["item:bots:1:0", "item:done:1", "item:later:1", "item:drop:1"],
 	);
-	assert.equal(topics.find((t) => t.id === request!.topic)?.open, 1);
-	const detail = (await get(`/topics/${request!.topic}`)) as TopicDetail;
-	assert.equal(detail.thread, await store.threadAt(board.posts[0]!.home));
-	assert.equal((await http.request("/api/topics/999", { headers })).status, 404);
-	assert.equal((await http.request("/api/topics/x", { headers })).status, 404);
+	assert.equal(request!.topic, null);
+	const list = async () => (await get("/topics")) as TopicList;
+	assert.deepEqual(await list(), {
+		main: { thread: await store.threadAt(HOME), news: 0 },
+		topics: [],
+		proposals: [],
+	});
+	assert.equal((await post("/topics", { title: "  " })).status, 400);
+	assert.equal((await post("/topics", { title: "Đăng nhập", about: "Lỗi đăng nhập" })).status, 201);
+	assert.equal((await post("/topics", { title: "đăng nhập" })).status, 409);
+	await post("/desk/press", { data: "item:to:1:1" });
+	assert.equal(((await get("/desk")) as DeskInfo).requests[0]!.topic, 1);
+	const [topic] = (await list()).topics;
+	assert.deepEqual([topic!.title, topic!.open, topic!.closed], ["Đăng nhập", 1, false]);
+	assert.equal((await post("/topics/1", { title: "Sign-in" })).status, 200);
+	assert.equal((await post("/topics/1", { title: "" })).status, 400);
+	assert.equal((await post("/topics/999", { about: "x" })).status, 409);
+	assert.deepEqual([(await list()).topics[0]!.title, (await list()).topics[0]!.about], ["Sign-in", "Lỗi đăng nhập"]);
+	await store.addNotice(topic!.thread, "có tin");
+	assert.equal((await list()).topics[0]!.news, 1);
+	await new Promise((done) => setTimeout(done, 5));
+	assert.equal((await post(`/threads/${topic!.thread}/seen`, {})).status, 200);
+	assert.equal((await list()).topics[0]!.news, 0);
 	assert.ok(((await get("/requests/1/choices")) as any).choices.some((c: any) => c.data === "item:to:1:new"));
 
-	let told = 0;
-	const stop = desk.subscribe(() => told++);
+	let changes = 0;
+	const stop = desk.subscribe(() => changes++);
 	assert.deepEqual(await (await post("/desk/press", { data: "item:rm -rf:1" })).json(), {
 		said: "Em không hiểu nút này",
 	});
-	assert.equal(told, 0);
+	assert.equal(changes, 0);
 	await desks.addDraft(1, "Bot thấy 1 lỗi", "Em sửa lỗi A nhé", "them");
 	assert.deepEqual(((await get("/desk")) as DeskInfo).requests[0]!.drafts, [
 		{ id: 1, intro: "Bot thấy 1 lỗi", text: "Em sửa lỗi A nhé" },
@@ -789,11 +970,15 @@ test("the web page shows the same requests, presses the same buttons and sends t
 	assert.equal(acted[0]!.text, "Em xem lại lỗi A giúp anh");
 	assert.deepEqual(await (await post("/drafts/1/send", { text: "lần nữa" })).json(), { said: "Tin này đã được xử lý" });
 	assert.equal(acted.length, 1);
-	assert.equal(told, 2);
+	assert.equal(changes, 2);
 	stop();
 	await post("/desk/press", { data: "item:done:1" });
 	assert.equal(((await get("/desk")) as DeskInfo).requests.length, 0);
-	assert.equal(((await get(`/topics/${request!.topic}`)) as TopicDetail).recent[0]!.outcome, "anh báo xong");
+	const recent = async (id: number) => ((await get(`/topics/${id}/recent`)) as { recent: ClosedRequest[] }).recent;
+	assert.equal((await recent(1))[0]!.outcome, "anh báo xong");
+	assert.deepEqual(await recent(0), []);
+	await post("/topics/1", { closed: true });
+	assert.equal((await list()).topics[0]!.closed, true);
 });
 
 test("two accounts share the topics, and each answer goes back to where the question came from", async () => {
@@ -801,17 +986,18 @@ test("two accounts share the topics, and each answer goes back to where the ques
 	inboxes = { slack, "slack-work": work };
 	await desk.tick(now);
 	slack.say("D1", now, "U2", `xem ${PR}`);
-	answers.push([matter({ fit: "new", title: "Tính năng A", kind: "ops" })]);
+	desks.createTopic("Tính năng A", "");
+	answers.push([matter({ fit: "old", topic: "T1" })]);
 	await later(2);
 	work.say("D1", now, "U3", `duyệt ${PR}`);
-	answers.push([matter({ kind: "ops", summary: "An nhờ duyệt", request: "" })]);
+	answers.push([matter({ summary: "An nhờ duyệt", request: "", reply: "đã duyệt" })]);
 	await later(2);
 	assert.deepEqual(board.topics, ["Tính năng A"], "the same work, although the conversations have the same id");
 	const rows = sql("select account, channel from items order by id");
 	assert.deepEqual(rows[0], { account: "slack", channel: "D1" });
 	const last = await desks.item(sql("select max(id) as id from items")[0].id);
 	if (last!.account === "slack-work") {
-		await press(lastPost(), /Anh đã duyệt/);
+		await press(lastPost(), /✅ Xong, trả lời/);
 		await press(lastPost(), /📨/);
 		assert.match(acted.at(-1)!.to, /^Chat công ty D1 /);
 	}

@@ -10,7 +10,6 @@ export const TESTER: Profile = {
 	language: "vi",
 	calls: { self: "em", owner: "anh" },
 	timeZone: "Asia/Ho_Chi_Minh",
-	reviewBots: "@claude @codex review",
 };
 setProfile(TESTER);
 useRefs(BUILT_IN);

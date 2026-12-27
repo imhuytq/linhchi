@@ -46,8 +46,10 @@ export interface RunOptions {
 	catalog?: ToolSource;
 	/** Lasting notes about the owner, or "" when there are none. Must not reject. */
 	notes?: () => Promise<string>;
-	/** What is going on in the topic of a conversation, or "". Must not reject. */
-	brief?: (threadId: string) => Promise<string>;
+	/** What is going on in the channel of a conversation, and about what `text` names, or "". Must not reject. */
+	brief?: (threadId: string, text: string) => Promise<string>;
+	/** The owner's channels, a line each, for work that they did not start. */
+	channels?: () => string;
 	/** Something the owner should know before they approve a call, or "". */
 	warning?: (threadId: string, tool: CatalogTool, args: Record<string, unknown>) => Promise<string>;
 	/** Told of every model call. Must not reject. */
@@ -58,10 +60,15 @@ export interface RunOptions {
 	 * history is paid for again.
 	 */
 	backgroundCompactAtTokens?: number;
+	/** The same for a conversation that rests: the next message would pay for all of it again. */
+	restCompactAtTokens?: number;
 	maxTurns?: number;
 }
 
 export const MAX_OUTPUT = 16_000;
+const BACKGROUND = 20_000;
+/** What to do about the length of a conversation: compact it now, or once the owner pauses, or nothing. */
+export type Length = "long" | "rest" | "short";
 
 /** The owner's messages at the head of the queue; the ones behind something else wait for their turn. */
 export const ownersFirst = (items: InboxItem[]): InboxItem[] => {
@@ -123,8 +130,7 @@ export class Run {
 		});
 	}
 
-	/** True when the conversation has become long enough to compact. */
-	async start(): Promise<boolean> {
+	async start(): Promise<Length> {
 		const { threadId, messages, queued, origin, signal } = this.#in;
 		this.#home = await this.#outbox.home(threadId);
 		this.#live = this.#outbox.live(threadId, this.#home);
@@ -186,8 +192,9 @@ export class Run {
 			fresh.map(async (item) => {
 				const notes = item.origin === "owner" ? await this.#newNotes() : "";
 				const notices = await this.#store.unseenNotices(this.#in.threadId);
-				const brief = item.origin === "owner" ? ((await this.#o.brief?.(this.#in.threadId)) ?? "") : "";
-				const content = received(item, notes, notices, brief);
+				const brief = item.origin === "owner" ? ((await this.#o.brief?.(this.#in.threadId, item.text)) ?? "") : "";
+				const channels = item.origin === "owner" ? "" : (this.#o.channels?.() ?? "");
+				const content = received(item, notes, notices, brief, channels);
 				const message: UserMessage = { role: "user", content, timestamp: item.created_at.getTime() };
 				this.#inboxIds.set(message, item.id);
 				return message;
@@ -279,9 +286,9 @@ export class Run {
 		await this.#outbox.deliverPending(threadId);
 	}
 
-	async #conclude(): Promise<boolean> {
+	async #conclude(): Promise<Length> {
 		const last = this.#last;
-		if (!last) return false;
+		if (!last) return "short";
 		const { threadId, origin, signal } = this.#in;
 		log("run.done", {
 			thread: threadId,
@@ -294,12 +301,13 @@ export class Run {
 		if (last.stopReason === "error") {
 			await this.#store.halt(threadId);
 			await this.#outbox.say(threadId, say().engine.modelFailed);
-			return false;
+			return "short";
 		}
-		if (signal.aborted || this.#gated.size > 0) return false;
+		if (signal.aborted || this.#gated.size > 0) return "short";
 		await this.#store.setResumes(threadId, 0);
 		const compactAt =
-			origin === "owner" ? (this.#o.compactAtTokens ?? 100_000) : (this.#o.backgroundCompactAtTokens ?? 20_000);
-		return last.usage.totalTokens > compactAt;
+			origin === "owner" ? (this.#o.compactAtTokens ?? 100_000) : (this.#o.backgroundCompactAtTokens ?? BACKGROUND);
+		if (last.usage.totalTokens > compactAt) return "long";
+		return last.usage.totalTokens > (this.#o.restCompactAtTokens ?? BACKGROUND) ? "rest" : "short";
 	}
 }

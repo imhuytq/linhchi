@@ -1,4 +1,5 @@
 import type { AccountStore } from "../accounts/account-store.ts";
+import type { CodeHosts } from "../accounts/code-hosts.ts";
 import type { Classify } from "../engine/ask.ts";
 import { errorKind, log } from "../log.ts";
 import type { Search } from "../memory/search.ts";
@@ -18,8 +19,7 @@ const SWEEP = 10 * MINUTE;
 /** How long nobody writes before it is read: people send "hi" first, then the matter, then the link. */
 const QUIET = { soon: 10_000, dm: 25_000, other: MINUTE };
 /** Read soon. Wrong guesses only cost a model call. */
-const PRESSING =
-	/(?<![\p{L}\d])(gấp|khẩn|sập|duyệt|prod|production|urgent|asap|hotfix|incident|approve|deploy|rollback|down)(?![\p{L}\d])/iu;
+const PRESSING = /(?<![\p{L}\d])(gấp|khẩn|sập|duyệt|urgent|asap|hotfix|incident|approve|down)(?![\p{L}\d])/iu;
 const MAX_WAIT = 5 * MINUTE;
 const MAX_CALLS_PER_HOUR = 60;
 /** With a pause that doubles each time, from one minute. */
@@ -53,6 +53,7 @@ export interface IntakeOptions {
 	/** Undefined while the account is closed. */
 	inbox(account: string): Inbox | undefined;
 	classify: Classify;
+	code: Pick<CodeHosts, "any">;
 	/** A request that is shown already has news. `card`: what to show instead of the request itself. */
 	changed(item: Item, card?: BoardCard): Promise<void>;
 }
@@ -176,7 +177,7 @@ export class Intake {
 	}
 
 	async #readPlace(place: Place, inbox: Inbox, now: Date): Promise<void> {
-		const reader = new Reader(inbox, this.#o.classify);
+		const reader = new Reader(inbox, this.#o.classify, this.#o.code.any);
 		const first = await reader.lines(place);
 		const { until } = first;
 		const open = this.#desk.openRequests();
@@ -186,19 +187,12 @@ export class Intake {
 		if (!others && !answers) return this.#desk.markHandled(place.key, until, now);
 
 		const label = await inbox.place(place.channel);
-		const topics = this.#desk.workTopics();
-		const own = place.topic_id && !topics.some((t) => t.id === place.topic_id) && this.#desk.topic(place.topic_id);
-		if (own) topics.push(own);
+		const [channels, ideas] = [this.#desk.openTopics(), this.#desk.ideas()];
 		const said = first.lines.filter((l) => l.isNew).map((l) => l.text);
-		topics.push(
-			...this.#desk.forgottenTopics(
-				said.join("\n"),
-				topics.map((t) => t.id),
-			),
-		);
 		const known = {
 			open,
-			topics,
+			channels,
+			ideas,
 			label,
 			settled: this.#desk.settledLately(),
 			past: others ? await this.#past(said.join("\n"), place) : [],
@@ -228,7 +222,7 @@ export class Intake {
 				lines,
 				matters,
 				open,
-				topics,
+				topics: [...channels, ...ideas],
 				past: known.past,
 				now,
 			});

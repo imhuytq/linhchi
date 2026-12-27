@@ -52,6 +52,11 @@ test("the app runs with a profile and one key only; accounts can come later, and
 		const ids = (await get("/plugins")).plugins.map((p: any) => p.id);
 		for (const id of ["telegram", "slack", "google", "github", "mcp"]) assert.ok(ids.includes(id), id);
 		assert.equal((await get("/desk")).on, false);
+		const [first, second] = await Promise.all([get("/topics"), get("/topics")]);
+		assert.deepEqual([first.topics, first.main.news], [[], 0], "a new one has only the main conversation");
+		assert.equal(first.main.thread, second.main.thread);
+		assert.equal((await get("/threads")).main, first.main.thread);
+		assert.equal((await get("/threads")).threads.length, 1);
 
 		await new AccountStore(db).add({ id: "telegram", plugin: "telegram", title: "T", settings: {}, version: 1 });
 		const response = await fetch(`${url}/api/accounts`, {

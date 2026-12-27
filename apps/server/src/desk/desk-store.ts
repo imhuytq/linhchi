@@ -1,10 +1,10 @@
+import { randomUUID } from "node:crypto";
 import {
 	and,
 	count,
 	desc,
 	eq,
 	getTableColumns,
-	gt,
 	inArray,
 	isNotNull,
 	isNull,
@@ -12,22 +12,34 @@ import {
 	lte,
 	ne,
 	not,
-	notInArray,
 	or,
 	type SQL,
 	sql,
 } from "drizzle-orm";
 import type { SQLiteColumn, SQLiteUpdateSetSource } from "drizzle-orm/sqlite-core";
+import { Copies } from "../copies.ts";
 import type { Db } from "../db.ts";
-import { say } from "../i18n/say.ts";
-import { botReviews, corrections, drafts, habits, items, NOW, nul, places, topicRefs, topics } from "../schema.ts";
-import { words } from "../text.ts";
-import type { RequestKind } from "./triage.ts";
+import {
+	botReviews,
+	corrections,
+	drafts,
+	habits,
+	items,
+	messages,
+	NOW,
+	nul,
+	places,
+	threads,
+	topicRefs,
+	topics,
+} from "../schema.ts";
 
 export type Topic = typeof topics.$inferSelect;
 export interface OpenTopic extends Topic {
 	/** How many requests wait in it. */
 	open: number;
+	/** How much came in that the owner has not seen. */
+	news: number;
 }
 export type Place = typeof places.$inferSelect;
 export type BotReview = typeof botReviews.$inferSelect;
@@ -49,20 +61,31 @@ const before = (ts: string) => {
 	return `${micros / 1_000_000n}.${String(micros % 1_000_000n).padStart(6, "0")}`;
 };
 const DAY_MS = 24 * 60 * 60_000;
-const recentTopic = sql`${topics.active_at} > ${NOW} - ${45 * DAY_MS}`;
+/** So often a matter comes up before a channel is proposed for it. */
+export const OFTEN = 3;
+const isChannel = inArray(topics.state, ["open", "closed"]);
+const isIdea = inArray(topics.state, ["idea", "proposed", "refused"]);
 const isOpen = eq(items.state, "open");
 const isRequest = ne(items.kind, "note");
+/** The assistant asks which of a few channels it belongs to. */
+const isUnsure = sql`${items.candidates} <> '[]'`;
+const inMain = sql`(${items.topic_id} is null or ${items.topic_id} in (select id from topics where thread_id is null))`;
+/** What the main conversation is called where channels have numbers. */
+export const MAIN = 0;
+const itemsIn = (topicId: number) => (topicId === MAIN ? inMain : eq(items.topic_id, topicId));
 /** What is given, unless it is empty. */
 const orKeep = (value: string, column: SQLiteColumn) => sql`coalesce(nullif(${nul(value)}, ''), ${column})`;
 
 /**
- * Topics, requests and reading positions. Timestamps of messages have one fixed width, so they compare as text.
+ * Channels, requests and reading positions. Timestamps of messages have one fixed width, so they compare as text.
  * Everything answers at once, so that several changes can be made together.
  */
 export class DeskStore {
 	readonly #db: Db;
+	readonly copies: Copies;
 	constructor(db: Db) {
 		this.#db = db;
+		this.copies = new Copies(db);
 	}
 
 	/** All changes of `work`, or none. */
@@ -72,121 +95,214 @@ export class DeskStore {
 
 	// Topics
 
-	fixedTopic(kind: RequestKind | "habits"): Topic {
-		this.#db
-			.insert(topics)
-			.values({ fixed: kind, title: say().topics[kind] })
-			.onConflictDoNothing({ target: topics.fixed })
-			.run();
-		return this.#db.select().from(topics).where(eq(topics.fixed, kind)).get()!;
-	}
-
 	topic(id: number): Topic | undefined {
 		return this.#db.select().from(topics).where(eq(topics.id, id)).get();
 	}
 
-	topicAt(home: string): Topic | undefined {
-		return this.#db.select().from(topics).where(eq(topics.home, home)).get();
+	/** The channel that a conversation is. */
+	topicOf(threadId: string): Topic | undefined {
+		return this.#db.select().from(topics).where(eq(topics.thread_id, threadId)).get();
 	}
 
-	#topicsWithOpen() {
-		const open = this.#db
-			.select({ topic_id: items.topic_id, open: count().as("open") })
-			.from(items)
-			.where(and(isOpen, isRequest))
-			.groupBy(items.topic_id)
-			.as("waiting");
-		const n = sql<number>`coalesce(${open.open}, 0)`.mapWith(Number);
-		return {
-			n,
-			query: this.#db
-				.select({ ...getTableColumns(topics), open: n })
-				.from(topics)
-				.leftJoin(open, eq(open.topic_id, topics.id)),
-		};
+	/** The channel with this name, however it is written. */
+	topicNamed(title: string): Topic | undefined {
+		const name = title.trim().toLowerCase();
+		return this.allTopics().find((t) => t.title.toLowerCase() === name);
 	}
 
-	/** For a screen: what is going on, the latest first. */
-	openTopics(): OpenTopic[] {
-		const { n, query } = this.#topicsWithOpen();
-		return query
-			.where(
-				and(
-					not(topics.closed),
-					sql`${topics.fixed} is distinct from 'habits'`,
-					or(gt(n, 0), isNotNull(topics.fixed), recentTopic),
-				),
-			)
+	/** Where a chat app shows the channel; null while none does. */
+	homeOf(topicId: number): string | null {
+		const row = this.#db
+			.select({ home: threads.home })
+			.from(topics)
+			.innerJoin(threads, eq(threads.id, topics.thread_id))
+			.where(eq(topics.id, topicId))
+			.get();
+		return row?.home ?? null;
+	}
+
+	/** Every channel for a screen, the latest first. */
+	allTopics(): OpenTopic[] {
+		const open = sql<number>`(select count(*) from ${items} where ${items.topic_id} = ${topics.id} and ${isOpen} and ${isRequest})`;
+		return this.#db
+			.select({
+				...getTableColumns(topics),
+				open: open.mapWith(Number),
+				news: this.#news(eq(items.topic_id, topics.id)),
+			})
+			.from(topics)
+			.innerJoin(threads, eq(threads.id, topics.thread_id))
+			.where(isChannel)
 			.orderBy(desc(topics.active_at), desc(topics.id))
-			.limit(200)
 			.all();
 	}
 
-	openTopic(id: number): OpenTopic | undefined {
-		return this.#topicsWithOpen().query.where(eq(topics.id, id)).get();
+	/** How much the owner has not seen of what came by itself. Requests are shown on their own until they are settled. */
+	#news(itsItems: SQL) {
+		const seen = sql`coalesce(${threads.seen_at}, ${threads.created_at})`;
+		const said = sql`(${messages.origin} in ('notice', 'schedule') or ${messages.origin} like 'event:%')`;
+		return sql<number>`
+			(select count(*) from ${messages} where ${messages.thread_id} = ${threads.id} and ${messages.created_at} > ${seen} and ${said}) +
+			(select count(*) from ${items} where ${itsItems} and ${items.kind} = 'note' and ${items.checked_at} > ${seen})`.mapWith(
+			Number,
+		);
 	}
 
-	/** Pieces of work that a message may belong to, the latest first. */
-	workTopics(limit = 30): Topic[] {
+	/** The same for the main conversation. */
+	newsOfMain(threadId: string): number {
+		const row = this.#db
+			.select({ news: this.#news(inMain) })
+			.from(threads)
+			.where(eq(threads.id, threadId))
+			.get();
+		return row?.news ?? 0;
+	}
+
+	/** Channels that a message may belong to, the latest first. */
+	openTopics(limit = 100): Topic[] {
+		return this.#topics(eq(topics.state, "open"), limit);
+	}
+
+	/** Matters that came up lately and have no channel. */
+	ideas(limit = 30): Topic[] {
+		return this.#topics(and(isIdea, sql`${topics.active_at} > ${NOW} - ${45 * DAY_MS}`), limit);
+	}
+
+	/** Ideas that wait for the owner's yes or no. */
+	proposals(): Topic[] {
+		return this.#topics(eq(topics.state, "proposed"), 10);
+	}
+
+	#topics(where: SQL | undefined, limit: number): Topic[] {
 		return this.#db
 			.select()
 			.from(topics)
-			.where(and(isNull(topics.fixed), not(topics.closed), recentTopic))
+			.where(where)
 			.orderBy(desc(topics.active_at), desc(topics.id))
 			.limit(limit)
 			.all();
 	}
 
-	/**
-	 * Pieces of work left alone for long whose title is mostly found in `text`, best match first. Short words are left
-	 * out: they are in everything.
-	 */
-	forgottenTopics(text: string, known: number[], limit = 5): Topic[] {
-		const said = words(text);
-		return this.#db
-			.select()
-			.from(topics)
-			.where(and(isNull(topics.fixed), not(topics.closed), notInArray(topics.id, known)))
-			.all()
-			.flatMap((topic) => {
-				const title = [...words(topic.title)].filter((w) => w.length > 2);
-				const hits = title.filter((w) => said.has(w)).length;
-				return hits >= 2 && hits * 2 >= title.length ? [{ topic, fit: hits / title.length }] : [];
-			})
-			.sort((a, b) => b.fit - a.fit || b.topic.active_at.getTime() - a.topic.active_at.getTime())
-			.slice(0, limit)
-			.map(({ topic }) => topic);
-	}
-
-	createTopic(title: string, about: string): Topic {
+	/** `threadId`: a conversation that becomes the channel; without it the channel gets a new one. */
+	createTopic(title: string, about: string, threadId?: string): Topic {
 		return this.#db
 			.insert(topics)
-			.values({ title: nul(title), about: nul(about) })
+			.values({ title: nul(title), about: nul(about), thread_id: threadId ?? this.#newThread() })
 			.returning()
 			.get();
 	}
 
-	touchTopic(id: number, about: string): void {
+	#newThread(): string {
+		const id = randomUUID();
+		this.#db.insert(threads).values({ id }).run();
+		return id;
+	}
+
+	addIdea(title: string, about: string, state: "idea" | "proposed" = "idea"): Topic {
+		return this.#db
+			.insert(topics)
+			.values({ title: nul(title), about: nul(about), state })
+			.returning()
+			.get();
+	}
+
+	/** It came up once more. What comes up often enough is proposed to the owner. */
+	mention(id: number, about: string): void {
+		const often = sql`${topics.state} = 'idea' and ${topics.mentions} + 1 >= ${OFTEN}`;
 		this.#db
 			.update(topics)
-			.set({ active_at: NOW, about: orKeep(about, topics.about) })
+			.set({
+				active_at: NOW,
+				mentions: sql`${topics.mentions} + 1`,
+				// What belongs in a channel is for the owner to say.
+				about: sql`case when ${isIdea} then ${orKeep(about, topics.about)} else ${topics.about} end`,
+				state: sql`case when ${often} then 'proposed' else ${topics.state} end`,
+			})
 			.where(eq(topics.id, id))
 			.run();
 	}
 
+	/** Makes a channel of an idea. Undefined when it is none. */
+	makeChannel(id: number): Topic | undefined {
+		if (
+			!this.#db
+				.select({ id: topics.id })
+				.from(topics)
+				.where(and(eq(topics.id, id), isIdea))
+				.get()
+		)
+			return undefined;
+		const waiting = this.openRequests(id);
+		const made = this.#db
+			.update(topics)
+			.set({ state: "open", thread_id: this.#newThread(), active_at: NOW })
+			.where(eq(topics.id, id))
+			.returning()
+			.get();
+		for (const item of waiting) this.#toChannel(item);
+		return made;
+	}
+
+	makeProposal(id: number): void {
+		this.#db
+			.update(topics)
+			.set({ state: "proposed", active_at: NOW })
+			.where(and(eq(topics.id, id), eq(topics.state, "idea")))
+			.run();
+	}
+
+	/** It is not proposed again. */
+	refuseIdea(id: number): Topic | undefined {
+		return this.#db
+			.update(topics)
+			.set({ state: "refused" })
+			.where(and(eq(topics.id, id), isIdea))
+			.returning()
+			.get();
+	}
+
+	setTopicCard(id: number, home: string, ref: string): void {
+		this.#db.update(topics).set({ card_home: home, card_ref: ref }).where(eq(topics.id, id)).run();
+	}
+
 	setTopicHome(id: number, home: string | null): void {
-		this.#db.update(topics).set({ home }).where(eq(topics.id, id)).run();
+		const thread = this.#db.select({ id: topics.thread_id }).from(topics).where(eq(topics.id, id));
+		this.#db.update(threads).set({ home }).where(eq(threads.id, thread)).run();
 	}
 
-	renameTopic(home: string, title: string): void {
-		this.#db.update(topics).set({ title }).where(eq(topics.home, home)).run();
+	changeTopic(id: number, change: { title?: string; about?: string }): Topic | undefined {
+		return this.#db
+			.update(topics)
+			.set({
+				active_at: NOW,
+				...(change.title ? { title: nul(change.title) } : {}),
+				...(change.about === undefined ? {} : { about: nul(change.about) }),
+			})
+			.where(eq(topics.id, id))
+			.returning()
+			.get();
 	}
 
-	/** Nothing is filed under it any more. */
-	closeTopic(id: number): void {
-		this.#db.update(topics).set({ closed: true }).where(eq(topics.id, id)).run();
+	/** Nothing is filed under it any more. What still waits in it goes back to the main conversation. */
+	closeTopic(id: number): Item[] {
+		const waiting = this.openRequests(id);
+		for (const item of waiting) this.moveItem(item.id, null);
+		this.#db
+			.update(topics)
+			.set({ state: "closed" })
+			.where(and(eq(topics.id, id), isChannel))
+			.run();
 		this.#db.delete(topicRefs).where(eq(topicRefs.topic_id, id)).run();
 		this.#db.update(places).set({ topic_id: null }).where(eq(places.topic_id, id)).run();
+		return waiting;
+	}
+
+	reopenTopic(id: number): void {
+		this.#db
+			.update(topics)
+			.set({ state: "open", active_at: NOW })
+			.where(and(eq(topics.id, id), eq(topics.state, "closed")))
+			.run();
 	}
 
 	topicOfRefs(refs: string[]): number | undefined {
@@ -201,7 +317,7 @@ export class DeskStore {
 		return best?.topic_id;
 	}
 
-	/** What names or continues this matter goes to `topicId` from now on; null: to no topic of its own. */
+	/** What names or continues this matter goes to `topicId` from now on; null: to the main conversation. */
 	bind(refs: string[], placeKey: string | null, topicId: number | null): void {
 		if (topicId === null) this.#db.delete(topicRefs).where(inArray(topicRefs.ref, refs)).run();
 		else if (refs.length > 0)
@@ -312,19 +428,18 @@ export class DeskStore {
 
 	/** Requests still waiting for the owner, oldest first. */
 	openRequests(topicId?: number): Item[] {
-		const inTopic = topicId === undefined ? undefined : eq(items.topic_id, topicId);
+		const inTopic = topicId === undefined ? undefined : itemsIn(topicId);
 		return this.#items(isOpen, isRequest, inTopic).orderBy(items.created_at, items.id).all();
 	}
 
 	/** Open requests, and notes that the owner must file. */
 	waiting(): Item[] {
-		return this.#items(isOpen, or(isRequest, isNull(items.topic_id)))
-			.orderBy(items.created_at, items.id)
-			.all();
+		return this.#items(isOpen, or(isRequest, isUnsure)).orderBy(items.created_at, items.id).all();
 	}
 
+	/** What was settled or only noted. */
 	recent(topicId: number, limit: number): Item[] {
-		return this.#items(eq(items.topic_id, topicId), not(isOpen))
+		return this.#items(itemsIn(topicId), or(not(isOpen), and(eq(items.kind, "note"), not(isUnsure))))
 			.orderBy(desc(items.created_at), desc(items.id))
 			.limit(limit)
 			.all();
@@ -341,7 +456,11 @@ export class DeskStore {
 		return this.#items(isOpen, isNull(items.card_ref)).orderBy(items.id).all();
 	}
 
-	/** Whether messages in this topic came from this conversation. */
+	hasRequests(topicId: number): boolean {
+		return this.#items(eq(items.topic_id, topicId)).limit(1).get() !== undefined;
+	}
+
+	/** Whether messages in this channel came from this conversation. */
 	cameFrom(topicId: number, account: string, channel: string): boolean {
 		const rows = this.#db
 			.select({ id: items.id })
@@ -411,8 +530,29 @@ export class DeskStore {
 		return this.#change(id, { state, outcome, closed_at: NOW, remind_at: null });
 	}
 
-	moveItem(id: number, topicId: number): Item | undefined {
-		return this.#change(id, { topic_id: topicId, candidates: [], card_home: null, card_ref: null });
+	/**
+	 * null: to the main conversation. A card there stays where it is and becomes the copy of the one in the channel, and
+	 * the other way round. A card in a channel that it leaves is forgotten; the caller changes what it says.
+	 */
+	moveItem(id: number, topicId: number | null): Item | undefined {
+		const old = this.item(id);
+		if (!old) return undefined;
+		const [from, to] = [this.isInChannel(old.topic_id), this.isInChannel(topicId)];
+		const moved = this.#change(id, { topic_id: topicId, candidates: [] });
+		if (!moved || (!from && !to)) return moved;
+		if (!from) return this.#toChannel(moved);
+		const copy = to ? undefined : this.copies.take(`item:${id}`);
+		return this.#change(id, { card_home: copy?.home ?? null, card_ref: copy?.ref ?? null });
+	}
+
+	#toChannel({ id, card_home, card_ref }: Item): Item | undefined {
+		if (card_home && card_ref) this.copies.set(`item:${id}`, { home: card_home, ref: card_ref });
+		return this.#change(id, { card_home: null, card_ref: null });
+	}
+
+	/** False for what the main conversation shows. */
+	isInChannel(topicId: number | null): boolean {
+		return topicId !== null && this.topic(topicId)?.thread_id != null;
 	}
 
 	setReminder(id: number, at: Date | null, reminders: number): Item | undefined {

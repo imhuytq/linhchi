@@ -1,5 +1,6 @@
 import type { Desk } from "../desk/desk.ts";
 import type { Engine } from "../engine/engine.ts";
+import { say } from "../i18n/say.ts";
 import {
 	type ApprovalCard,
 	type Assistant,
@@ -36,10 +37,15 @@ export class Channels implements Channel, Board {
 		return [channel, place];
 	}
 
-	/** The first channel's own place for notices; undefined without channels. */
+	/** Where the main conversation is shown; undefined without channels. */
 	get home(): string | undefined {
 		const [first] = this.#open();
 		return first && `${first[0]}:${first[1].home}`;
+	}
+
+	/** Whether this is the main chat of a channel, as opposed to a topic in it. */
+	isMain(home: string): boolean {
+		return this.#open().some(([id, c]) => `${id}:${c.home}` === home);
 	}
 
 	/** Whether requests can be laid out anywhere but on the web. */
@@ -98,24 +104,34 @@ export class Channels implements Channel, Board {
 /** What the channel of one account may ask of the assistant. */
 export function assistantFor(
 	account: string,
-	engine: () => Engine,
-	desk: () => Desk,
-	setNotices: (threadId: string) => Promise<void>,
+	app: () => { engine: Engine; desk: Desk; channels: Channels; mainThread(): Promise<string> },
 ): Assistant {
 	const at = (home: string) => `${account}:${home}`;
-	const thread = (home: string) => engine().threadAt(at(home));
+	const thread = async (home: string) => {
+		const { engine, mainThread } = app();
+		await mainThread(); // takes its place in the chat app, if it has none yet
+		return engine.threadAt(at(home));
+	};
 	return {
 		name: () => me().assistant,
 		async receive(home, key, text, card) {
-			const request = card === undefined ? undefined : await desk().requestAt(at(home), card);
-			await engine().receive(await thread(home), `${account}:${key}`, request ? `[↩ R${request}] ${text}` : text);
+			const { engine, desk, channels } = app();
+			const id = await thread(home);
+			await desk.entered(id, !channels.isMain(at(home)), text);
+			const request = card === undefined ? undefined : await desk.requestAt(at(home), card);
+			await engine.receive(id, `${account}:${key}`, request ? `[↩ R${request}] ${text}` : text);
 		},
-		stop: async (home) => engine().stop(await thread(home)),
-		reset: async (home) => engine().reset(await thread(home)),
-		setNotices: async (home) => setNotices(await thread(home)),
-		decide: (approval, approve) => engine().decide(approval, approve),
-		press: (data) => desk().button(data),
-		renameTopic: (home, title) => desk().rename(at(home), title),
-		closeTopic: (home) => desk().closeTopic(at(home)),
+		stop: async (home) => app().engine.stop(await thread(home)),
+		reset: async (home) => app().engine.reset(await thread(home)),
+		decide: (approval, approve) => app().engine.decide(approval, approve),
+		press: (data) => app().desk.button(data),
+		renameTopic: async (home, title) => app().desk.rename(await thread(home), title),
+		async closeTopic(home) {
+			const { desk } = app();
+			const topic = desk.topicOf(await thread(home));
+			if (!topic) return say().desk.notAChannel;
+			await desk.closeTopic(topic.id);
+			return say().desk.closed;
+		},
 	};
 }
