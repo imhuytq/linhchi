@@ -100,6 +100,14 @@ export const vi = ({ assistant, self: em, owner: anh }: Names): ReturnType<typeo
 		},
 		approvals: {
 			waiting: "Chờ duyệt",
+			states: {
+				pending: "Chờ duyệt",
+				doing: "Đã duyệt, đang làm",
+				done: "Đã duyệt",
+				failed: "Đã duyệt nhưng gặp lỗi",
+				denied: "Đã từ chối",
+				cancelled: "Đã bỏ, chưa làm",
+			},
 			approve: "Duyệt",
 			agree: "Đồng ý",
 			deny: "Từ chối",

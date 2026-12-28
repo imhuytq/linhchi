@@ -41,7 +41,11 @@ export interface ApprovalInfo {
 	preview: string;
 	/** The change is too long for the preview; fetch it from /approvals/:id/diff. */
 	longDiff: boolean;
+	/** doing: approved, and not over yet. failed: it went wrong or its end is not known. cancelled: never answered. */
+	state: "pending" | "doing" | "done" | "failed" | "denied" | "cancelled";
 	at: string;
+	/** When it was answered or given up. */
+	answeredAt: string | null;
 }
 /** A channel. In the code it is a topic, as "channel" is a chat app such as Telegram there. */
 export interface TopicInfo {

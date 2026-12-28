@@ -107,6 +107,14 @@ export const en = ({ assistant }: Names) => ({
 	},
 	approvals: {
 		waiting: "Needs approval",
+		states: {
+			pending: "Needs approval",
+			doing: "Approved, under way",
+			done: "Approved",
+			failed: "Approved, but something went wrong",
+			denied: "Declined",
+			cancelled: "Dropped, not done",
+		},
 		approve: "Approve",
 		agree: "Agree",
 		deny: "Decline",

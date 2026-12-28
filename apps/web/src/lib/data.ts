@@ -91,6 +91,13 @@ export const useApprovals = () =>
 		queryKey: ["approvals"],
 		queryFn: async () => (await get<{ approvals: ApprovalInfo[] }>("/approvals")).approvals,
 	});
+/** What became of the latest; without `thread` in every conversation. */
+export const useAnswered = (thread?: string) =>
+	useQuery({
+		queryKey: ["approvals", "answered", thread ?? ""],
+		queryFn: async () =>
+			(await get<{ approvals: ApprovalInfo[] }>(`/approvals/answered${thread ? `?thread=${thread}` : ""}`)).approvals,
+	});
 export const useDiff = (approval: string, enabled: boolean) =>
 	useQuery({
 		queryKey: ["diff", approval],

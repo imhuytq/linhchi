@@ -56,7 +56,7 @@ in `said`.
 | For | Paths under `/api` |
 |---|---|
 | Conversations | `GET /threads`, `POST /threads`, `GET /threads/:id/messages`, `POST /threads/:id/messages` (`text`, and `key`, a UUID made by you, so sending again does no harm), `POST /threads/:id/stop` |
-| Approvals | `GET /approvals`, `GET /approvals/:id/diff`, `POST /approvals/:id` (`approve`) |
+| Approvals | `GET /approvals`, `GET /approvals/answered` (the latest 50, `?thread=` for one conversation), `GET /approvals/:id/diff`, `POST /approvals/:id` (`approve`) |
 | Channels (`topic` in the code) | `GET /topics`, `GET /topics/:id/recent` (0: the main conversation), `POST /topics` (`title`, `about`), `POST /topics/:id` (`title`, `about`, `closed`), `POST /threads/:id/seen` |
 | Requests | `GET /desk`, `GET /requests/:id/choices`, `POST /desk/press` (`data` of a button), `POST /drafts/:id/send` (`text`) |
 | Schedules, memory, scripts, skills | `GET /schedules`, `/memory`, `/heard?q=…` (what other people said), `/scripts`, `/skills` |

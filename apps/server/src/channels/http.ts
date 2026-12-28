@@ -200,10 +200,24 @@ export function createHttp(
 		tool: a.tool,
 		preview: a.preview,
 		longDiff: (await longDiff(store.db, a)) !== undefined,
+		// A question is over once it is answered; the call it belongs to goes on by itself.
+		state:
+			a.state === "executing" || (a.state === "approved" && a.kind === "write")
+				? "doing"
+				: a.state === "approved"
+					? "done"
+					: a.state,
 		at: a.created_at.toISOString(),
+		answeredAt: a.decided_at?.toISOString() ?? null,
 	});
 	api.get("/approvals", async (c) =>
 		c.json({ approvals: await Promise.all((await store.pendingApprovals()).map(approvalInfo)) }),
+	);
+	/** What became of the latest ones; with ?thread= those of one conversation. */
+	api.get("/approvals/answered", async (c) =>
+		c.json({
+			approvals: await Promise.all((await store.answeredApprovals(c.req.query("thread"), 50)).map(approvalInfo)),
+		}),
 	);
 	api.get("/approvals/:id/diff", async (c) => {
 		const id = c.req.param("id");

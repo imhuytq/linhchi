@@ -431,6 +431,16 @@ export class Store {
 			.orderBy(...oldestFirst);
 	}
 
+	/** The latest that no longer wait, newest first; without `threadId` those of every conversation. */
+	answeredApprovals(threadId: string | undefined, limit: number): Promise<Approval[]> {
+		return this.db
+			.select()
+			.from(approvals)
+			.where(and(not(eq(approvals.state, "pending")), threadId ? eq(approvals.thread_id, threadId) : undefined))
+			.orderBy(desc(approvals.created_at), sql`${approvals}.rowid desc`)
+			.limit(limit);
+	}
+
 	async setting<T>(key: string): Promise<T | undefined> {
 		const [row] = await this.db.select({ value: settings.value }).from(settings).where(eq(settings.key, key));
 		return row?.value as T | undefined;

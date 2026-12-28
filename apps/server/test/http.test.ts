@@ -240,11 +240,17 @@ test("chat over HTTP: send, follow live, approve, read back", async (t) => {
 	assert.equal(approvals[0].thread, id);
 	assert.match(approvals[0].preview, /Trang A/);
 	assert.deepEqual((await call("/threads")).body.threads.find((x: any) => x.id === id).pending, 1);
+	assert.deepEqual([approvals[0].state, approvals[0].answeredAt], ["pending", null]);
+	assert.deepEqual((await call("/approvals/answered")).body.approvals, []);
 	assert.equal((await call(`/approvals/${approvals[0].id}`, json({ approve: "yes" }))).status, 400);
 	assert.equal((await call(`/approvals/${approvals[0].id}`, json({ approve: true }))).status, 200);
 	assert.equal((await call(`/approvals/${approvals[0].id}`, json({ approve: true }))).status, 409);
 	await engine.idle();
 	assert.equal(written, 1);
+	const [answered] = (await call(`/approvals/answered?thread=${id}`)).body.approvals;
+	assert.deepEqual([answered.id, answered.state, answered.preview], [approvals[0].id, "done", approvals[0].preview]);
+	assert.ok(answered.answeredAt >= answered.at);
+	assert.deepEqual((await call(`/approvals/answered?thread=${randomUUID()}`)).body.approvals, []);
 	const { messages } = (await call(`/threads/${id}/messages`)).body;
 	assert.deepEqual(
 		messages.map((m: any) => [m.role, m.text, m.tools]),

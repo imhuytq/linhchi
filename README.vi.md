@@ -176,11 +176,11 @@ Vì vậy chưa thêm vector. Nên đo lại bằng câu hỏi thật của bạ
 
 ## Giao diện web
 
-- **Mọi thứ và từng kênh:** tin nhắn, việc, thẻ duyệt xếp theo thời gian. Nút "N đang chờ" chỉ hiện những gì cần bạn, gấp lên trước. Bút chì để sửa tên, mô tả hoặc đóng kênh. Trên điện thoại, danh sách kênh là trang đầu. **Hội thoại khác:** những cuộc trò chuyện không thuộc kênh nào.
+- **Mọi thứ và từng kênh:** tin nhắn, việc, thẻ duyệt xếp theo thời gian. Thẻ duyệt đã trả lời còn lại một dòng, như "Đã duyệt: …", bấm vào thì mở lại nội dung lúc đó. Nút "N đang chờ" chỉ hiện những gì cần bạn, gấp lên trước. Bút chì để sửa tên, mô tả hoặc đóng kênh. Trên điện thoại, danh sách kênh là trang đầu. **Hội thoại khác:** những cuộc trò chuyện không thuộc kênh nào.
 - **Lịch:** thêm, sửa, bật tắt, chạy thử, xoá. Lịch canh phải nhờ trợ lý tạo trong chat, sau đó sửa ở đây được. **Trí nhớ:** ghi chú và thói quen, qua cùng bộ lọc như khi trợ lý tự ghi; tìm và xoá điều nghe được. **Script:** xem, sửa, xoá; muốn chạy thì nhờ trong chat. **Kết nối:** thêm, sửa, tắt, gỡ tài khoản, bật tắt theo dõi, kênh và người không đọc, quyền của từng công cụ. **Cài đặt:** hồ sơ của bạn, khoá của từng nhà cung cấp (thêm, thay, thử, xoá; không xem lại được), model viết chữ và model quyết định dùng chung khoá đó.
 - **Chi phí** (bảng `spending`): mọi lượt gọi model, theo ngày của bạn và theo việc. Tính theo giá niêm yết nên có thể lệch hoá đơn. Phần trước khi có bảng này lấy lại từ hội thoại, không gồm các lượt phân loại Slack và nén.
 - Dùng chung dữ liệu với Telegram: bấm ở một nơi thì nơi kia đổi theo. Nhắn trên web vào hội thoại của Telegram thì câu trả lời cũng hiện ở Telegram.
-- **Dừng** bỏ cả tin và thẻ đang chờ của hội thoại đó, như `/stop`.
+- **Dừng** bỏ cả tin và thẻ đang chờ của hội thoại đó, như `/stop`. Việc tự dừng giữa chừng (model lỗi, quá nhiều bước, câu trả lời dài quá) thì lý do được ghi lại trong hội thoại, kể cả khi không nối ứng dụng chat nào.
 - **Đăng nhập:** khoá đổi lấy cookie HttpOnly dùng 30 ngày, trang không giữ khoá. Sai 10 lần trong một phút thì phải chờ. Thay `api-token` rồi khởi động lại là mọi phiên hết hạn.
 - **Nội dung từ ngoài** (Slack, thư, code) chỉ hiện dạng chữ: không chạy HTML, không tải ảnh, trang chỉ được nối tới chính máy chủ này.
 - **Phát triển:** `npm start`, rồi ở tab khác `npm run dev` và mở http://127.0.0.1:8788. Sửa code trong `apps/web` là trang đổi ngay, không cần dựng lại; dữ liệu là của server đang chạy. `LINHCHI_SERVER` chỉ tới server ở địa chỉ khác. `VITE_API_URL` đổi địa chỉ máy chủ khi dựng.

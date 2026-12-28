@@ -1,9 +1,9 @@
 import { Link, Navigate, useParams } from "react-router";
-import { ApprovalCard } from "@/components/approval-card";
+import { ApprovalCard, answeredEntries } from "@/components/approval-card";
 import { Chat } from "@/components/chat";
 import { Page, Problem } from "@/components/page";
 import { say } from "@/i18n/say";
-import { type ThreadInfo, useApprovals, useThreads } from "@/lib/data";
+import { type ThreadInfo, useAnswered, useApprovals, useThreads } from "@/lib/data";
 import { aboutRequest, when } from "@/lib/text";
 import { Back } from "@/pages/channel";
 
@@ -42,6 +42,7 @@ export function OtherPage() {
 	const { id = "" } = useParams();
 	const { data } = useThreads();
 	const approvals = useApprovals().data?.filter((a) => a.thread === id) ?? [];
+	const answered = useAnswered(id).data ?? [];
 	const thread = data?.threads.find((t) => t.id === id);
 	if (!data) return null;
 	// Old links lead here for every conversation.
@@ -58,7 +59,12 @@ export function OtherPage() {
 				)}
 			</header>
 			<div className="min-h-0 flex-1">
-				<Chat key={id} thread={id} last={approvals.map((a) => ({ key: a.id, node: <ApprovalCard approval={a} /> }))} />
+				<Chat
+					key={id}
+					thread={id}
+					entries={answeredEntries(answered)}
+					last={approvals.map((a) => ({ key: a.id, node: <ApprovalCard approval={a} /> }))}
+				/>
 			</div>
 		</section>
 	);

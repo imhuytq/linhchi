@@ -45,6 +45,8 @@ export interface Entry {
 	key: string;
 	at: string;
 	node: ReactNode;
+	/** Over: left out while what was said then is not on the page. */
+	past?: boolean;
 }
 /** Steps without words are shown together, on one line that opens. */
 type Row =
@@ -290,10 +292,13 @@ export function Chat({
 	const asks = useApprovals().data?.some((a) => a.thread === thread) ?? false;
 	const working = running || (queued.length > 0 && !asks);
 	const notes = (useMemory().data?.notes ?? [])
-		// Those from before the page would all stand at its top.
-		.filter((n) => n.thread === thread && (!hasNextPage || n.at >= (messages[0]?.at ?? "")))
-		.map((note) => ({ key: `note${note.id}`, at: note.at, node: <Remembered note={note} /> }));
-	const rows = rowsOf(messages, [...entries, ...notes]);
+		.filter((n) => n.thread === thread)
+		.map((note) => ({ key: `note${note.id}`, at: note.at, node: <Remembered note={note} />, past: true }));
+	const since = hasNextPage ? (messages[0]?.at ?? "") : "";
+	const rows = rowsOf(
+		messages,
+		[...entries, ...notes].filter((e) => !e.past || e.at >= since),
+	);
 	// The page scrolls to anchors it has not been to. An older message as one would pull the page back up to it.
 	const opened = useRef<number>(undefined);
 	if (!isPending) opened.current ??= messages.at(-1)?.id ?? 0;

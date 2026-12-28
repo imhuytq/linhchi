@@ -2,7 +2,7 @@ import { ArrowLeftIcon, CheckIcon, LightbulbIcon, PencilIcon, Trash2Icon } from 
 import { type ReactNode, useEffect, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
-import { ApprovalCard } from "@/components/approval-card";
+import { ApprovalCard, answeredEntries } from "@/components/approval-card";
 import { ChannelForm } from "@/components/channel-form";
 import { Chat, type Entry } from "@/components/chat";
 import { Page, Problem, Quiet } from "@/components/page";
@@ -18,6 +18,7 @@ import {
 	type RequestInfo,
 	type TopicInfo,
 	type TopicList,
+	useAnswered,
 	useApprovals,
 	useDesk,
 	usePress,
@@ -96,6 +97,7 @@ function Feed({ list, topic }: { list: TopicList; topic?: TopicInfo }) {
 	const { thread, news } = topic ?? list.main;
 	const desk = useDesk();
 	const approvals = useApprovals();
+	const answered = useAnswered(topic && thread).data ?? [];
 	const recent = useRecent(topic?.id ?? 0).data ?? [];
 	const [about, setAbout] = useState<number>();
 	const [onlyWaiting, setOnlyWaiting] = useState(false);
@@ -128,17 +130,18 @@ function Feed({ list, topic }: { list: TopicList; topic?: TopicInfo }) {
 			}}
 		/>
 	);
-	const approvalCard = (a: ApprovalInfo) => {
-		const other = a.thread !== thread && (
+	const fromWhere = (a: ApprovalInfo) =>
+		elsewhere((t) => t.thread === a.thread) ??
+		(a.thread !== thread && (
 			<Link to={`/chat/${a.thread}`} className="underline underline-offset-3">
 				{say().approvals.from}
 			</Link>
-		);
-		return <ApprovalCard key={a.id} approval={a} from={elsewhere((t) => t.thread === a.thread) ?? other} />;
-	};
+		));
+	const approvalCard = (a: ApprovalInfo) => <ApprovalCard key={a.id} approval={a} from={fromWhere(a)} />;
 	const entries: Entry[] = [
 		...requests.map((r) => ({ key: `r${r.id}`, at: r.at, node: requestCard(r) })),
 		...recent.map((r) => ({ key: `r${r.id}`, at: r.at, node: <Settled request={r} /> })),
+		...answeredEntries(answered, fromWhere),
 	];
 	const others = topic ? [] : list.topics.filter((t) => t.news > 0 && !t.closed);
 	const last = [
