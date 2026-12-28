@@ -33,6 +33,11 @@ export function file(
 	const others = lines.some((l) => l.isNew && byOthers(l));
 	const answered = lines.some((l) => l.isNew && l.message.mine);
 
+	const isTopic = (id: number | undefined) => topics.some((t) => t.id === id);
+	const isChannel = (id: number | null | undefined) => topics.some((t) => t.id === id && t.state === "open");
+	/** The channel that the model chose. */
+	const chosen = (m: Matter) => (m.fit === "old" && isChannel(m.topic) ? m.topic : undefined);
+
 	/** News of a request that is open already. */
 	const update = (known: Item, m: Matter, refs: string[]) => {
 		let item = desk.updateItem(known.id, { ...m, refs, unclear: m.unclear && refs.length === 0 });
@@ -41,9 +46,14 @@ export function file(
 		else if (item && m.waitsOnThem) item = desk.waitOnThem(known.id);
 		else if (item && m.promised && answered) item = desk.promise(known.id, nextReminder(false, 0, now));
 		// A pull request that came later may show where the request belongs. What is in a channel already stays there.
-		const topicId = desk.topicOfRefs(refs);
-		if (item && topicId && topicId !== known.topic_id && !desk.isInChannel(known.topic_id))
+		const linked = desk.topicOfRefs(refs);
+		// Nobody chose the idea that it was filed under, so a channel that fits goes before it.
+		const better = known.topic_id !== null && !isChannel(linked) ? chosen(m) : undefined;
+		const topicId = better ?? linked;
+		if (item && topicId && topicId !== known.topic_id && !desk.isInChannel(known.topic_id)) {
 			item = desk.moveItem(known.id, topicId);
+			if (item && better) desk.bind(item.refs, item.place_key, better);
+		}
 		if (item?.topic_id) mentioned.set(item.topic_id, "");
 		if (!item) return;
 		open[open.findIndex((i) => i.id === known.id)] = item;
@@ -82,13 +92,17 @@ export function file(
 		}
 
 		// What is certain comes first: the same pull request or issue, then the same thread. Then the model's opinion.
-		const isTopic = (id: number | undefined) => topics.some((t) => t.id === id);
-		let topicId = desk.topicOfRefs(refs) ?? place.topic_id ?? undefined;
-		if (!topicId && m.fit === "old" && isTopic(m.topic)) topicId = m.topic;
-		if (!topicId && m.fit === "new" && m.title) {
-			const name = m.title.toLowerCase();
-			topicId = started.get(name) ?? topics.find((t) => t.title.toLowerCase() === name)?.id;
-			topicId ??= desk.addIdea(m.title, m.about).id;
+		// But the owner made the channels, and nobody the ideas: any channel goes before an idea.
+		const name = m.fit === "new" ? m.title.toLowerCase() : "";
+		const fitting = [
+			desk.topicOfRefs(refs),
+			place.topic_id ?? undefined,
+			m.fit === "old" && isTopic(m.topic) ? m.topic : undefined,
+			name ? (started.get(name) ?? topics.find((t) => t.title.toLowerCase() === name)?.id) : undefined,
+		].filter((id) => id !== undefined);
+		let topicId = fitting.find(isChannel) ?? fitting[0];
+		if (!topicId && name) {
+			topicId = desk.addIdea(m.title, m.about).id;
 			started.set(name, topicId);
 		}
 		const candidates = m.fit === "unsure" ? [...new Set(m.candidates)].filter(isTopic) : [];

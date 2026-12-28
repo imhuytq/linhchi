@@ -104,7 +104,7 @@ Write "title", "about", "summary", "ask", "result", "basis" and "fact" in ${lang
 
 Sort only the messages after the line "--- NEW MESSAGES ---"; those above it are context. Make one item for each matter. For each item:
 "fit":
-- "old": belongs in one of <channels> by its sentence, or is about the very matter of one of <ideas>. Put its id in "topic". When several channels fit, take the one that is most specific. That it is the same person or chat counts only when the sentence is about that person or chat.
+- "old": belongs in one of <channels> by its sentence, or is about the very matter of one of <ideas>. Put its id in "topic". When a channel and an idea fit, take the channel. When several channels fit, take the one that is most specific. That it is the same person or chat counts only when the sentence is about that person or chat.
 - "new": fits none of them and will go on: several steps, several days, or something to discuss and decide. When torn between "new" and "quick", choose "quick".
 - "quick": fits none of them and is settled with one answer.
 - "unsure": may belong to 2 or more channels and you cannot tell which; put their ids in "candidates".

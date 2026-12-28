@@ -117,6 +117,12 @@ export class DeskStore {
 		return this.allTopics().find((t) => t.title.toLowerCase() === name);
 	}
 
+	/** The latest matter of this name that has no channel, also one that was refused. */
+	ideaNamed(title: string): Topic | undefined {
+		const name = title.trim().toLowerCase();
+		return this.#topics(isIdea, 1000).find((t) => t.title.toLowerCase() === name);
+	}
+
 	/** Where a chat app shows the channel; null while none does. */
 	homeOf(topicId: number): string | null {
 		const row = this.#db
@@ -229,8 +235,11 @@ export class DeskStore {
 			.run();
 	}
 
-	/** Makes a channel of an idea. Undefined when it is none. */
-	makeChannel(id: number): Topic | undefined {
+	/**
+	 * Makes a channel of an idea, with all that was filed under it. Undefined when it is none. `given`: what the owner
+	 * calls it, and the conversation that becomes the channel.
+	 */
+	makeChannel(id: number, given: { title?: string; about?: string; threadId?: string } = {}): Topic | undefined {
 		if (
 			!this.#db
 				.select({ id: topics.id })
@@ -242,7 +251,13 @@ export class DeskStore {
 		const waiting = this.openRequests(id);
 		const made = this.#db
 			.update(topics)
-			.set({ state: "open", thread_id: this.#newThread(), active_at: NOW })
+			.set({
+				state: "open",
+				thread_id: given.threadId ?? this.#newThread(),
+				active_at: NOW,
+				...(given.title ? { title: nul(given.title) } : {}),
+				...(given.about ? { about: nul(given.about) } : {}),
+			})
 			.where(eq(topics.id, id))
 			.returning()
 			.get();
@@ -337,13 +352,15 @@ export class DeskStore {
 			.run();
 	}
 
+	/** The matter that most of these belong to. A channel goes before an idea. */
 	topicOfRefs(refs: string[]): number | undefined {
 		const best = this.#db
 			.select({ topic_id: topicRefs.topic_id })
 			.from(topicRefs)
+			.innerJoin(topics, eq(topics.id, topicRefs.topic_id))
 			.where(inArray(topicRefs.ref, refs))
 			.groupBy(topicRefs.topic_id)
-			.orderBy(desc(count()))
+			.orderBy(desc(isNotNull(topics.thread_id)), desc(count()))
 			.limit(1)
 			.get();
 		return best?.topic_id;

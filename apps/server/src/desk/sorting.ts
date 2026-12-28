@@ -33,7 +33,10 @@ const NEW =
 
 /** What the model is asked, and what it is shown. */
 export function questionsFor(input: TriageInput, reviews: boolean): { state: JsonObject; questions: Questions } {
-	const topics = [...input.channels, ...input.ideas].slice(0, 250);
+	const topics = [
+		...input.channels.map((t) => ({ ...t, about: `Channel. ${t.about}` })),
+		...input.ideas.map((t) => ({ ...t, about: `No channel yet. ${t.about}` })),
+	].slice(0, 250);
 	const open = input.requests.slice(-60);
 	const state: JsonObject = {
 		about: `${input.service} messages. "owner" is the person this is sorted for. ${NEW}`,
@@ -90,7 +93,7 @@ export function questionsFor(input: TriageInput, reviews: boolean): { state: Jso
 						channel: {
 							type: "choice" as const,
 							instructions:
-								"Where do the new messages belong? Go by the description. That the person or chat is the same is no reason, unless the description is about them.",
+								"Where do the new messages belong? Go by the description. That the person or chat is the same is no reason, unless the description is about them. A channel that fits goes before what has no channel yet.",
 							criteria: {
 								...Object.fromEntries(topics.map((t) => [`T${t.id}`, `${t.title}. ${t.about}`])),
 								[NONE]: "None of these",

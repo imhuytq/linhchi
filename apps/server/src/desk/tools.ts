@@ -104,7 +104,7 @@ export function topicTools(
 				if (args.action === "create") {
 					const made = await desk.createTopic(title, about);
 					return made
-						? textResult(`Made the channel “${made.title}”.${about ? "" : " Ask the owner what belongs in it."}`)
+						? textResult(`Made the channel “${made.title}”.${made.about ? "" : " Ask the owner what belongs in it."}`)
 						: textResult("There is a channel with that name already.", true);
 				}
 				if (args.action === "suggest")

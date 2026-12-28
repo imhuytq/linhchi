@@ -214,11 +214,24 @@ export class Desk {
 		const isYes = action === "make";
 		const topic = isYes ? this.#desk.makeChannel(id) : this.#desk.refuseIdea(id);
 		if (!topic) return say().desk.answered;
+		if (isYes) await this.#showMade(topic, now);
+		else await this.#cards.edit(topic.card_home, topic.card_ref, this.#cards.proposal(topic));
+		return isYes ? say().desk.made(topic.title) : say().desk.notMade;
+	}
+
+	async #showMade(topic: Topic, now: Date): Promise<void> {
 		await this.#cards.edit(topic.card_home, topic.card_ref, this.#cards.proposal(topic));
-		if (!isYes) return say().desk.notMade;
 		for (const item of this.#desk.openRequests(topic.id)) await this.#cards.refresh(item);
 		await this.#cards.show(now);
-		return say().desk.made(topic.title);
+	}
+
+	/** A channel by the owner's wish. When a matter of that name came up before, it becomes the channel, whatever was said to a proposal. */
+	async #newChannel(title: string, about: string, now: Date, threadId?: string): Promise<Topic> {
+		const idea = this.#desk.ideaNamed(title);
+		const made = idea && this.#desk.makeChannel(idea.id, { title, about, ...(threadId ? { threadId } : {}) });
+		if (!made) return this.#desk.createTopic(title, about, threadId);
+		await this.#showMade(made, now);
+		return made;
 	}
 
 	/** A button on a card, or the same asked for in chat. Returns what to tell the owner. */
@@ -267,13 +280,18 @@ export class Desk {
 			return "";
 		}
 		if (action !== "to" || !to) return words.unknownButton;
-		const target = to === "new" ? this.#desk.createTopic(item.title, "") : this.#desk.topic(Number(to));
+		const wasIn = this.#desk.isInChannel(item.topic_id) ? this.#desk.topic(item.topic_id!)!.title : "";
+		const twin = to === "new" ? this.#desk.topicNamed(item.title) : undefined;
+		const isTwin = twin?.state === "open" && twin.id !== item.topic_id;
+		const target =
+			to !== "new" ? this.#desk.topic(Number(to)) : isTwin ? twin : await this.#newChannel(item.title, "", now);
 		const isMain = Number(to) === MAIN;
 		if (!isMain && target?.state !== "open") return words.noTopic;
 		const title = isMain ? say().everything : target!.title;
 		const topicId = isMain ? null : target!.id;
-		const wasIn = this.#desk.isInChannel(item.topic_id) ? this.#desk.topic(item.topic_id!)!.title : "";
-		const moved = this.#desk.moveItem(id, topicId);
+		// A matter that became the channel brought it along.
+		const isThere = to === "new" && topicId === item.topic_id;
+		const moved = isThere ? this.#desk.item(id) : this.#desk.moveItem(id, topicId);
 		if (!moved) return words.handled;
 		this.#desk.bind(item.refs, item.place_key, topicId);
 		if (wasIn && topicId !== item.topic_id)
@@ -337,9 +355,9 @@ export class Desk {
 	// Channels
 
 	/** Undefined when there is one of that name already. */
-	createTopic(title: string, about: string): Promise<Topic | undefined> {
+	createTopic(title: string, about: string, now = new Date()): Promise<Topic | undefined> {
 		return this.#telling(async () =>
-			this.#desk.topicNamed(title) ? undefined : this.#desk.createTopic(title.trim(), about.trim()),
+			this.#desk.topicNamed(title) ? undefined : this.#newChannel(title.trim(), about.trim(), now),
 		);
 	}
 
@@ -400,7 +418,7 @@ export class Desk {
 		// A topic from before there were channels has a beginning already.
 		const [first = ""] = ((await this.#o.store.subject(threadId)) || title).trim().split("\n");
 		await this.#telling(async () =>
-			this.#desk.createTopic(first.slice(0, 60).toWellFormed() || say().newChannel, "", threadId),
+			this.#newChannel(first.slice(0, 60).toWellFormed() || say().newChannel, "", new Date(), threadId),
 		);
 	}
 

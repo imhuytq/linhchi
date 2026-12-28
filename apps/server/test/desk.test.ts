@@ -453,6 +453,92 @@ test("a proposal is taken back when nothing waits and nobody mentions it for a w
 	assert.ok(lastPost().buttons);
 });
 
+/** A matter that came up in a thread about a pull request and twice elsewhere, and got no channel. */
+async function refusedMatter(): Promise<string> {
+	const thread = slack.say("C1", now, "U2", `<@U1> chuyển văn phòng ${PR}`, undefined, "channel");
+	slack.say("C1", now, "U3", "<@U1> xem nhé", thread, "channel");
+	answers.push([matter({ title: "Chuyển văn phòng", fit: "new" })]);
+	await later(2);
+	for (const n of [2, 3]) {
+		slack.say(`D${n}`, now, "U2", `chuyển văn phòng ${n}`);
+		answers.push([matter({ title: "Chuyển văn phòng", fit: "old", topic: "T1" })]);
+		await later(2);
+	}
+	const idea = desks.topic(1)!;
+	assert.deepEqual([idea.state, answers.length], ["proposed", 0]);
+	assert.equal(await desk.button("topic:no:1", now), "Em sẽ không gợi ý kênh này nữa");
+	return thread;
+}
+const topicOfLast = () => desks.item(Number(base.$client.prepare("select max(id) from items").pluck().get()))!.topic_id;
+
+test("a channel that Minh makes goes before a matter without one, also for its pull request and its thread", async () => {
+	const thread = await refusedMatter();
+	for (const { id } of desks.openRequests()) await desk.press("done", id, undefined, now);
+	const made = (await desk.createTopic("Văn phòng mới", "chuyển chỗ làm", now))!;
+	assert.notEqual(made.id, 1);
+	slack.say("D8", now, "U3", `lại ${PR}`);
+	answers.push([matter({ title: "Hỏi PR", fit: "old", topic: `T${made.id}` })]);
+	await later(2);
+	assert.equal(topicOfLast(), made.id, "the pull request follows");
+	for (const { id } of desks.openRequests()) await desk.press("done", id, undefined, now); // or it would be news of that
+	slack.say("C1", now, "U3", "<@U1> còn việc này", thread, "channel");
+	answers.push([matter({ title: "Hỏi thêm", fit: "old", topic: `T${made.id}` })]);
+	await later(2);
+	assert.equal(topicOfLast(), made.id, "the thread follows");
+	assert.equal(desks.places([`slack:C1:${thread}`]).get(`slack:C1:${thread}`)?.topic_id, made.id);
+	for (const { id } of desks.openRequests()) await desk.press("done", id, undefined, now);
+	slack.say("D9", now, "U2", `vẫn ${PR}`);
+	answers.push([matter({ title: "Hỏi nữa", fit: "old", topic: "T1" })]);
+	await later(2);
+	assert.equal(topicOfLast(), made.id, "from then on whatever the model says");
+});
+
+test("news of a request takes it from a matter without a channel to the channel that fits, but not from the main one", async () => {
+	await refusedMatter();
+	const [first] = desks.openRequests(1);
+	const made = (await desk.createTopic("Văn phòng mới", "chuyển chỗ làm", now))!;
+	slack.say("D8", now, "U3", "việc đó gấp nhé");
+	answers.push([matter({ request: `R${first!.id}`, fit: "old", topic: `T${made.id}` })]);
+	await later(2);
+	assert.equal(desks.item(first!.id)!.topic_id, made.id);
+	await desk.press("to", first!.id, "0", now);
+	slack.say("D8", now, "U3", "sao rồi");
+	answers.push([matter({ request: `R${first!.id}`, fit: "old", topic: `T${made.id}` })]);
+	await later(2);
+	assert.equal(desks.item(first!.id)!.topic_id, null, "Minh put it there");
+});
+
+test("a channel named like a matter that was refused takes over all of it, wherever it is made", async () => {
+	await refusedMatter();
+	const open = desks.openRequests(1).length;
+	assert.ok(open > 0);
+	const made = (await desk.createTopic("chuyển Văn phòng", "", now))!;
+	assert.deepEqual([made.id, made.title, made.about], [1, "chuyển Văn phòng", "làm A"]);
+	const [shown] = (await desk.topics()).topics;
+	assert.deepEqual([shown!.title, shown!.open], ["chuyển Văn phòng", open]);
+	assert.equal(await desk.createTopic("Chuyển văn phòng", "", now), undefined, "there is one now");
+});
+
+test("“new channel” on a card of such a matter brings the others along, and each card is there once", async () => {
+	await refusedMatter();
+	const [first, ...rest] = desks.openRequests(1);
+	const before = board.posts.length;
+	assert.match(await desk.press("to", first!.id, "new", now), /Chuyển văn phòng/);
+	assert.equal((await desk.topics()).topics.length, 1);
+	assert.equal((await desk.topics()).topics[0]!.open, rest.length + 1);
+	await later(1);
+	assert.equal(board.posts.length - before, rest.length + 1, "one card each in the channel");
+});
+
+test("a topic made in the chat app takes over the matter of its name too", async () => {
+	await refusedMatter();
+	const open = desks.openRequests(1).length;
+	const thread = await store.threadAt("tg:chat:77");
+	await desk.entered(thread, true, "Chuyển văn phòng");
+	const [made] = (await desk.topics()).topics;
+	assert.deepEqual([made!.id, made!.thread, made!.open], [1, thread, open]);
+});
+
 test("a proposal that was refused is never made again, also not by the assistant itself", async () => {
 	assert.equal(await desk.proposeTopic("Mua xe", "xem và mua xe", now), true);
 	assert.equal(await desk.proposeTopic("mua xe", "", now), false);
