@@ -423,6 +423,36 @@ test("a matter without a channel stays in the main conversation, and one that ke
 	);
 });
 
+test("a proposal is taken back when nothing waits and nobody mentions it for a week, and comes back with the matter", async () => {
+	const again = async (n: number, waiting: boolean) => {
+		slack.say(`D${n}`, now, "U2", `chuyển văn phòng ${n}`);
+		answers.push([matter({ title: "Chuyển văn phòng", fit: n === 1 ? "new" : "old", topic: "T1", waiting })]);
+		await later(2);
+	};
+	const proposals = async () => (await desk.topics()).proposals.length;
+	const DAY = 24 * 60;
+	await again(1, true);
+	await again(2, false);
+	await again(3, false);
+	assert.equal(await proposals(), 1);
+	await later(8 * DAY);
+	assert.equal(await proposals(), 1, "a request still waits");
+	await desk.press("done", 1, undefined, now);
+	await again(4, false);
+	await later(6 * DAY);
+	assert.equal(await proposals(), 1, "mentioned lately");
+	const reads = asked.length;
+	await later(2 * DAY);
+	assert.equal(await proposals(), 0);
+	assert.match(board.edits.at(-1)!.card.text, /Đã gỡ gợi ý vì 7 ngày không ai nhắc tới/);
+	assert.equal(board.edits.at(-1)!.card.buttons, undefined);
+	assert.equal(asked.length, reads, "no model is asked");
+	await again(5, false);
+	assert.equal(await proposals(), 1);
+	assert.match(lastPost().text, /^💡 Chuyện này đã có 5 lần/);
+	assert.ok(lastPost().buttons);
+});
+
 test("a proposal that was refused is never made again, also not by the assistant itself", async () => {
 	assert.equal(await desk.proposeTopic("Mua xe", "xem và mua xe", now), true);
 	assert.equal(await desk.proposeTopic("mua xe", "", now), false);

@@ -12,6 +12,7 @@ import {
 	lte,
 	ne,
 	not,
+	notInArray,
 	or,
 	type SQL,
 	sql,
@@ -67,6 +68,8 @@ const before = (ts: string) => {
 const DAY_MS = 24 * 60 * 60_000;
 /** So often a matter comes up before a channel is proposed for it. */
 export const OFTEN = 3;
+/** After so long without a word about it, a proposal is taken back. */
+export const QUIET_DAYS = 7;
 const isChannel = inArray(topics.state, ["open", "closed"]);
 const isIdea = inArray(topics.state, ["idea", "proposed", "refused"]);
 const isOpen = eq(items.state, "open");
@@ -253,6 +256,31 @@ export class DeskStore {
 			.set({ state: "proposed", active_at: NOW })
 			.where(and(eq(topics.id, id), eq(topics.state, "idea")))
 			.run();
+	}
+
+	/**
+	 * Takes back proposals that nobody writes about any more and that nothing waits in. They count on as ideas, so the
+	 * next mention proposes them again, with a new card. Returned as they were, with the old card.
+	 */
+	withdrawProposals(): Topic[] {
+		const waiting = this.#db
+			.select({ id: items.topic_id })
+			.from(items)
+			.where(and(isOpen, isRequest, isNotNull(items.topic_id)));
+		const quiet = this.#db
+			.select()
+			.from(topics)
+			.where(
+				and(
+					eq(topics.state, "proposed"),
+					sql`${topics.active_at} < ${NOW} - ${QUIET_DAYS * DAY_MS}`,
+					notInArray(topics.id, waiting),
+				),
+			)
+			.all();
+		for (const { id } of quiet)
+			this.#db.update(topics).set({ state: "idea", card_home: null, card_ref: null }).where(eq(topics.id, id)).run();
+		return quiet;
 	}
 
 	/** It is not proposed again. */

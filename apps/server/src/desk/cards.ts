@@ -6,7 +6,7 @@ import { outcomeOf } from "../memory/search.ts";
 import { type Board, type BoardCard, HomeGone, type Inbox } from "../plugin.ts";
 import { pullsOf, refUrl } from "../refs.ts";
 import { when } from "../time.ts";
-import { type DeskStore, type Item, MAIN, type Source, type Topic } from "./desk-store.ts";
+import { type DeskStore, type Item, MAIN, QUIET_DAYS, type Source, type Topic } from "./desk-store.ts";
 import { reviewAgain } from "./replies.ts";
 import { isWorkTime } from "./worktime.ts";
 
@@ -332,6 +332,7 @@ export class Cards {
 		const text = `💡 ${words.propose(idea.title, idea.mentions)}${idea.about ? `\n${idea.about}` : ""}`;
 		if (idea.state === "open") return { text: `${text}\n\n${words.made}` };
 		if (idea.state === "refused") return { text: `${text}\n\n${words.notMade}` };
+		if (idea.state === "idea") return { text: `${text}\n\n${words.withdrawn(QUIET_DAYS)}` };
 		return {
 			text,
 			buttons: [

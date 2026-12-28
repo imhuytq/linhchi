@@ -251,6 +251,7 @@ export function vi(calls: { self: string; owner: string }): Messages {
 			dontMake: "Không cần",
 			made: "✅ Đã tạo kênh",
 			notMade: "Không tạo kênh",
+			withdrawn: (days) => `Đã gỡ gợi ý vì ${days} ngày không ai nhắc tới. Có người nhắc lại thì ${em} gợi ý lại`,
 			resent: (summary) => `${summary}\n\n⬇️ ${Em} gửi lại thẻ mới`,
 		},
 		replies: {

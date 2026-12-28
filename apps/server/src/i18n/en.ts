@@ -253,6 +253,8 @@ export const en = {
 		dontMake: "No need",
 		made: "✅ Channel made",
 		notMade: "No channel made",
+		withdrawn: (days: number) =>
+			`Taken back: nobody mentioned it for ${days} days. I will suggest it again when it comes up`,
 		resent: (summary: string) => `${summary}\n\n⬇️ I sent a new card`,
 	},
 	replies: {

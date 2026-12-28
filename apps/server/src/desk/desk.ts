@@ -152,6 +152,8 @@ export class Desk {
 				() => this.#intake.discover(id, now),
 			]),
 			["read", () => this.#intake.readNew(followed, now)],
+			// After reading, which may bring up a matter again.
+			["tidy", () => this.#withdraw()],
 			["show", () => this.#cards.show(now)],
 			["recheck", () => this.#reminders.recheck(now)],
 			["replies", () => this.#replies.tick(now)],
@@ -199,6 +201,12 @@ export class Desk {
 		const habit = this.#desk.setHabit(id, { ...old, state: action === "yes" ? "active" : "off" });
 		if (habit) await this.#cards.edit(habit.card_home, habit.card_ref, habitCard(habit));
 		return action === "yes" ? say().desk.habitYes : say().desk.habitNo;
+	}
+
+	/** Takes back the proposals that have gone quiet. */
+	async #withdraw(): Promise<void> {
+		for (const old of this.#desk.withdrawProposals())
+			await this.#cards.edit(old.card_home, old.card_ref, this.#cards.proposal({ ...old, state: "idea" }));
 	}
 
 	/** Makes a channel of what was proposed, or never asks again. */
