@@ -45,7 +45,7 @@ export interface Managed {
 	spending: Spending;
 	accounts: Accounts;
 	accountStore: AccountStore;
-	ai: Pick<Ai, "info" | "change" | "writer">;
+	ai: Pick<Ai, "info" | "change" | "setAccess" | "test" | "drop" | "writer">;
 }
 
 const scheduleInfo = (s: Schedule): ScheduleInfo => ({
@@ -206,34 +206,50 @@ export function manageApi(m: Managed): Hono {
 	api.post("/scripts/:name/remove", async (c) => done(c, await m.scripts.remove(c.req.param("name"))));
 
 	api.get("/settings", (c) => c.json({ model: m.ai.writer.name } satisfies SettingsInfo));
-	api.get("/models", (c) => c.json(m.ai.info() satisfies ModelsInfo));
-	/** Chooses the model for one part. It is tried out first, and a new key is kept only when that worked. */
-	api.post("/models", async (c) => {
-		const { part, provider, model, key, details = {}, mode } = await body(c);
-		if (
-			(part !== "writer" && part !== "decider") ||
-			(mode !== undefined && !isMode(mode)) ||
-			!isObject(details) ||
-			![provider, model, key ?? "", ...Object.values(details)].every((v) => typeof v === "string" && v.length <= 1000)
-		)
-			return c.json({ error: "body" }, 400);
-		const typed = (value: unknown) => (typeof value === "string" ? value.trim() : "");
-		const secret = typed(key);
+	const typed = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+	const isShort = (value: unknown) => typeof value === "string" && value.length <= 1000;
+	/** What is typed in to reach a provider; undefined when its form is wrong. An empty key is the one that is stored. */
+	const accessIn = (key: unknown = "", details: unknown = {}) => {
+		if (!isShort(key) || !isObject(details) || !Object.values(details).every(isShort)) return undefined;
+		return {
+			...(typed(key) ? { key: typed(key) } : {}),
+			details: Object.fromEntries(Object.entries(details).map(([id, value]) => [id, typed(value)])),
+		};
+	};
+	const choosing = async (c: Context, work: () => Promise<unknown>) => {
 		try {
-			await m.ai.change({
-				part,
-				provider: typed(provider),
-				model: typed(model),
-				...(secret ? { key: secret } : {}),
-				details: Object.fromEntries(Object.entries(details).map(([id, value]) => [id, typed(value)])),
-				...(mode === undefined ? {} : { mode }),
-			});
+			return c.json({ ok: true, ...((await work()) as object | undefined) });
 		} catch (error) {
 			if (error instanceof BadChoice) return refuse(c, error.message);
 			throw error;
 		}
-		return c.json({ ok: true });
+	};
+	api.get("/models", (c) => c.json(m.ai.info() satisfies ModelsInfo));
+	/** Chooses the model for one part. It is tried out first, and a new key is kept only when that worked. */
+	api.post("/models", async (c) => {
+		const { part, provider, model, key, details, mode } = await body(c);
+		const access = accessIn(key, details);
+		if (
+			(part !== "writer" && part !== "decider") ||
+			(mode !== undefined && !isMode(mode)) ||
+			!access ||
+			!isShort(provider) ||
+			!isShort(model)
+		)
+			return c.json({ error: "body" }, 400);
+		const choice = { part, provider: typed(provider), model: typed(model), ...access } as const;
+		return choosing(c, () => m.ai.change({ ...choice, ...(mode === undefined ? {} : { mode }) }));
 	});
+	/** The key of a provider, which both parts share, and what else it needs. */
+	api.post("/models/providers/:id", async (c) => {
+		const { key, details } = await body(c);
+		const access = accessIn(key, details);
+		return access ? choosing(c, () => m.ai.setAccess(c.req.param("id"), access)) : c.json({ error: "body" }, 400);
+	});
+	api.post("/models/providers/:id/test", (c) =>
+		choosing(c, async () => ({ said: say().models.answered(await m.ai.test(c.req.param("id"))) })),
+	);
+	api.post("/models/providers/:id/remove", (c) => choosing(c, () => m.ai.drop(c.req.param("id"))));
 	api.get("/profile", (c) => c.json(me() satisfies ProfileInfo));
 	/** Changes the fields that are given. */
 	api.post("/profile", async (c) => {

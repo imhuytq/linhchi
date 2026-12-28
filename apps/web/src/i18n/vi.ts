@@ -270,6 +270,16 @@ export const vi = ({ assistant, self: em, owner: anh }: Names): ReturnType<typeo
 			themes: { system: "Theo máy", light: "Sáng", dark: "Tối" },
 		},
 		models: {
+			providers: "Nhà cung cấp",
+			providersNote:
+				"Mỗi nơi một khoá, hai model bên dưới dùng chung. Khoá nằm trên máy chủ này và không hiện lại ở đây.",
+			addProvider: "Thêm nhà cung cấp",
+			providerRemoved: "Đã xoá khoá",
+			incomplete: "Còn thiếu thông tin, bấm Sửa để điền",
+			unused: "Chưa dùng",
+			test: "Thử",
+			noneReady: (names) =>
+				`Chưa có nhà cung cấp nào dùng được cho phần này. Thêm một nơi ở thẻ Nhà cung cấp, ví dụ ${names.join(", ")}.`,
 			writer: "Model viết chữ",
 			writerNote: `Trả lời ${anh}, tóm tắt, soạn tin và làm việc với các dịch vụ.`,
 			decider: "Model quyết định",
@@ -286,7 +296,7 @@ export const vi = ({ assistant, self: em, owner: anh }: Names): ReturnType<typeo
 			price: (usd) => `${usd} USD`,
 			prices: (input, output) => `Vào ${input} USD · Ra ${output} USD`,
 			context: (tokens) => `Ngữ cảnh ${tokens}`,
-			key: (provider) => `Khoá ${provider}`,
+			key: "Khoá",
 			stored: "Đã lưu; chỉ điền khi muốn thay",
 			details: {
 				account: "Mã tài khoản (Account ID)",
@@ -302,12 +312,8 @@ export const vi = ({ assistant, self: em, owner: anh }: Names): ReturnType<typeo
 				address: "Của máy chủ nói theo chuẩn OpenAI, như vLLM, SGLang, llama.cpp, Ollama. Thường kết thúc bằng /v1.",
 				context: "Số token model đọc được một lần. vLLM và SGLang tự cho biết.",
 			},
-			yours: "Tự host",
 			ownModelHint: "Để trống được nếu máy chủ chỉ có một model.",
-			ownKey: "Khoá",
 			ownKeyHint: "Chỉ khi máy chủ đòi khoá.",
-			keyed: "Đã có khoá",
-			others: "Khác",
 			sent: (provider) =>
 				`Những gì nó xét được gửi tới ${provider}: tin nhắn Slack, dữ liệu mà lịch canh xem, và ghi nhớ mới.`,
 			trying: "Đang gọi thử…",

@@ -277,6 +277,15 @@ export const en = ({ assistant }: Names) => ({
 		themes: { system: "Like the device", light: "Light", dark: "Dark" },
 	},
 	models: {
+		providers: "Providers",
+		providersNote: "One key each, shared by the two models below. Keys stay on this server and are never shown again.",
+		addProvider: "Add a provider",
+		providerRemoved: "Key deleted",
+		incomplete: "Something is missing: press Edit to fill it in",
+		unused: "Not used",
+		test: "Test",
+		noneReady: (names: string[]) =>
+			`No provider can be used for this yet. Add one under Providers, such as ${names.join(", ")}.`,
 		writer: "Model that writes",
 		writerNote: "Answers you, sums up, drafts messages and does the work with your services.",
 		decider: "Model that decides",
@@ -293,7 +302,7 @@ export const en = ({ assistant }: Names) => ({
 		price: (usd: number) => `${usd} USD`,
 		prices: (input: number, output: number) => `In ${input} USD · Out ${output} USD`,
 		context: (tokens: string) => `Context ${tokens}`,
-		key: (provider: string) => `${provider} key`,
+		key: "Key",
 		stored: "Stored; fill in only to replace it",
 		details: {
 			account: "Account ID",
@@ -309,12 +318,8 @@ export const en = ({ assistant }: Names) => ({
 			address: "Of a server that speaks like OpenAI, such as vLLM, SGLang, llama.cpp or Ollama. Usually ends in /v1.",
 			context: "How many tokens the model takes in at once. vLLM and SGLang say it themselves.",
 		} as Partial<Record<ModelDetail, string>>,
-		yours: "Your own",
 		ownModelHint: "May stay empty when the server has only one.",
-		ownKey: "Key",
 		ownKeyHint: "Only if the server asks for one.",
-		keyed: "With a key",
-		others: "Others",
 		sent: (provider: string) =>
 			`What it decides about is sent to ${provider}: messages from Slack, what schedules look at, and new notes.`,
 		trying: "Trying it out…",

@@ -233,3 +233,58 @@ test("who only tried a decision model out has it off now, and keeps the choice",
 	await ai.change({ part: "decider", ...decider, mode: "on" });
 	assert.equal(ai.mode, "on");
 });
+
+test("a key is replaced only by one that works for what uses it, and deleted only when nothing does", async () => {
+	const vault = new Vault(secrets);
+	const ai = await open();
+	const said = (work: Promise<unknown>) =>
+		work.then(
+			() => assert.fail("accepted"),
+			(error) => {
+				assert.ok(error instanceof BadChoice, String(error));
+				return error.message;
+			},
+		);
+	const of = (id: string) => ai.info().providers.find((p) => p.id === id)!;
+	assert.match(await said(ai.setAccess("nobody", { key: KEY })), /Không có/);
+	assert.match(await said(ai.setAccess("typesafe", {})), /khoá/);
+	assert.deepEqual([of("typesafe").ready, of("typesafe").usedBy], [false, []]);
+
+	// Nothing works with it yet, so there is nothing that has to be tried.
+	await ai.setAccess("typesafe", { key: "first" });
+	assert.deepEqual([calls.length, of("typesafe").ready, await vault.key("typesafe-api-key")], [0, true, "first"]);
+	await ai.change({ part: "decider", provider: "typesafe", model: "jev-latest", mode: "on" });
+	assert.equal(calls.at(-1)!.auth, "Bearer first", "both forms use the key of the provider");
+	assert.deepEqual(of("typesafe").usedBy, ["decider"]);
+
+	refuse = true;
+	assert.match(await said(ai.setAccess("typesafe", { key: KEY })), /từ chối/);
+	assert.equal(await vault.key("typesafe-api-key"), "first");
+	const failed = await said(ai.test("typesafe"));
+	assert.match(failed, /không được/);
+	refuse = false;
+	await ai.setAccess("typesafe", { key: KEY });
+	assert.equal((await ai.test("typesafe")).length, 1);
+	assert.equal(calls.at(-1)!.auth, `Bearer ${KEY}`);
+
+	assert.match(await said(ai.drop("typesafe")), /đang được dùng/);
+	await ai.change({ part: "decider", provider: "typesafe", model: "", mode: "off" });
+	await ai.setAccess("cloudflare-workers-ai", { key: KEY, details: { account: ACCOUNT } });
+	await ai.drop("typesafe");
+	await ai.drop("cloudflare-workers-ai");
+	assert.deepEqual(readdirSync(secrets), []);
+	const again = (await open()).info();
+	assert.equal(again.decider, null);
+	assert.equal(again.providers.find((p) => p.id === "cloudflare-workers-ai")!.details[0]!.value, "");
+	// Its key is missing, but it is what writes.
+	assert.match(await said(ai.drop("anthropic")), /viết chữ/);
+});
+
+test("a key that was put there by hand still needs the rest", async () => {
+	await new Vault(secrets).setKey("cloudflare-api-token", KEY);
+	const ai = await open();
+	const of = () => ai.info().providers.find((p) => p.id === "cloudflare-workers-ai")!;
+	assert.deepEqual([of().hasKey, of().ready], [true, false]);
+	await ai.setAccess("cloudflare-workers-ai", { details: { account: ACCOUNT } });
+	assert.equal(of().ready, true);
+});

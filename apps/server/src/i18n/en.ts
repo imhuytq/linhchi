@@ -355,6 +355,13 @@ export const en = {
 				}[id]
 			}.`,
 		failed: (provider: string, why: string) => `I tried it and ${provider} refused: ${why}`,
+		noProvider: "There is no such provider.",
+		testFailed: (provider: string, model: string, why: string) =>
+			`I tried ${model} of ${provider} and it failed: ${why}`,
+		answered: (models: string[]) =>
+			models.length > 0 ? `Works: ${models.join(", ")}` : "It can be reached, but has no models yet.",
+		inUse: (provider: string, part: "writer" | "decider") =>
+			`${provider} is used by the model that ${part === "writer" ? "writes. Choose one from elsewhere first" : "decides. Turn it off or choose one from elsewhere first"}.`,
 		own: "Your own server",
 		unreachable: (address: string, why: string) => `${address} cannot be reached: ${why}`,
 		keyRefused: (address: string) => `${address} wants a key, or refused this one.`,

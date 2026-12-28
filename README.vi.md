@@ -13,7 +13,7 @@ Cần Node 24. Tải repo về, rồi trong thư mục đó:
 3. `npm run web` dựng giao diện web, làm lại mỗi khi `apps/web/` đổi.
 4. `npm start`, mở http://127.0.0.1:8787 rồi dán khoá (trên Mac: `pbcopy < secrets/api-token`).
 
-**Model tự host** cũng dùng được, nếu máy chủ nói theo chuẩn OpenAI (vLLM, SGLang, llama.cpp, Ollama, LM Studio): vào **Cài đặt**, chọn *Máy chủ riêng* rồi điền địa chỉ, ví dụ `https://models.example.com/v1`. Ngữ cảnh cần ít nhất 32.000 token, tốt hơn là từ 64.000, và model phải gọi được công cụ. Với vLLM, chạy kèm `--enable-auto-tool-choice` và `--tool-call-parser` đúng với model. Mọi thứ trợ lý đọc đều gửi tới địa chỉ đó, nên dùng HTTPS kèm khoá, hoặc mạng riêng. Ảnh thì không gửi.
+**Model tự host** cũng dùng được, nếu máy chủ nói theo chuẩn OpenAI (vLLM, SGLang, llama.cpp, Ollama, LM Studio): vào **Cài đặt**, thêm nhà cung cấp *Máy chủ riêng* rồi điền địa chỉ, ví dụ `https://models.example.com/v1`. Ngữ cảnh cần ít nhất 32.000 token, tốt hơn là từ 64.000, và model phải gọi được công cụ. Với vLLM, chạy kèm `--enable-auto-tool-choice` và `--tool-call-parser` đúng với model. Mọi thứ trợ lý đọc đều gửi tới địa chỉ đó, nên dùng HTTPS kèm khoá, hoặc mạng riêng. Ảnh thì không gửi.
 
 Mọi thứ trợ lý nhớ nằm trong một file SQLite, `data/linhchi.db`, app tự tạo. Muốn lưu một bản thì tắt app rồi chép cả thư mục `data`. Để file trên ổ đĩa của máy, không để ở ổ mạng hay thư mục đồng bộ như iCloud. `LINHCHI_DATABASE` đổi sang file khác.
 
@@ -177,7 +177,7 @@ Vì vậy chưa thêm vector. Nên đo lại bằng câu hỏi thật của bạ
 ## Giao diện web
 
 - **Mọi thứ và từng kênh:** tin nhắn, việc, thẻ duyệt xếp theo thời gian. Nút "N đang chờ" chỉ hiện những gì cần bạn, gấp lên trước. Bút chì để sửa tên, mô tả hoặc đóng kênh. Trên điện thoại, danh sách kênh là trang đầu. **Hội thoại khác:** những cuộc trò chuyện không thuộc kênh nào.
-- **Lịch:** thêm, sửa, bật tắt, chạy thử, xoá. Lịch canh phải nhờ trợ lý tạo trong chat, sau đó sửa ở đây được. **Trí nhớ:** ghi chú và thói quen, qua cùng bộ lọc như khi trợ lý tự ghi; tìm và xoá điều nghe được. **Script:** xem, sửa, xoá; muốn chạy thì nhờ trong chat. **Kết nối:** thêm, sửa, tắt, gỡ tài khoản, bật tắt theo dõi, kênh và người không đọc, quyền của từng công cụ. **Cài đặt:** hồ sơ của bạn, model viết chữ và model quyết định.
+- **Lịch:** thêm, sửa, bật tắt, chạy thử, xoá. Lịch canh phải nhờ trợ lý tạo trong chat, sau đó sửa ở đây được. **Trí nhớ:** ghi chú và thói quen, qua cùng bộ lọc như khi trợ lý tự ghi; tìm và xoá điều nghe được. **Script:** xem, sửa, xoá; muốn chạy thì nhờ trong chat. **Kết nối:** thêm, sửa, tắt, gỡ tài khoản, bật tắt theo dõi, kênh và người không đọc, quyền của từng công cụ. **Cài đặt:** hồ sơ của bạn, khoá của từng nhà cung cấp (thêm, thay, thử, xoá; không xem lại được), model viết chữ và model quyết định dùng chung khoá đó.
 - **Chi phí** (bảng `spending`): mọi lượt gọi model, theo ngày của bạn và theo việc. Tính theo giá niêm yết nên có thể lệch hoá đơn. Phần trước khi có bảng này lấy lại từ hội thoại, không gồm các lượt phân loại Slack và nén.
 - Dùng chung dữ liệu với Telegram: bấm ở một nơi thì nơi kia đổi theo. Nhắn trên web vào hội thoại của Telegram thì câu trả lời cũng hiện ở Telegram.
 - **Dừng** bỏ cả tin và thẻ đang chờ của hội thoại đó, như `/stop`.

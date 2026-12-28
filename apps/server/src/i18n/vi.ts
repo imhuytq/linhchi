@@ -351,6 +351,12 @@ export function vi(calls: { self: string; owner: string }): Messages {
 					}[id]
 				}.`,
 			failed: (provider, why) => `${Em} gọi thử thì ${provider} từ chối: ${why}`,
+			noProvider: "Không có nhà cung cấp này.",
+			testFailed: (provider, model, why) => `${Em} gọi thử ${model} của ${provider} không được: ${why}`,
+			answered: (models) =>
+				models.length > 0 ? `Dùng được: ${models.join(", ")}` : "Kết nối được, nhưng chưa có model nào.",
+			inUse: (provider, part) =>
+				`${provider} đang được dùng cho model ${part === "writer" ? "viết chữ. Chọn model của nơi khác trước đã" : "quyết định. Tắt nó hoặc chọn model của nơi khác trước đã"}.`,
 			own: "Máy chủ riêng",
 			unreachable: (address, why) => `Không kết nối được tới ${address}: ${why}`,
 			keyRefused: (address) => `${address} đòi khoá, hoặc không nhận khoá này.`,

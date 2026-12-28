@@ -363,7 +363,7 @@ test("costs: every model call counts, by day in Vietnam and by what it was for",
 });
 
 test("models: a choice is checked for its form, and what is wrong with it is said", async () => {
-	const changes: object[] = [];
+	const changes: unknown[] = [];
 	const ai = {
 		writer: { name: "M" },
 		info: () => ({ mode: "off" }),
@@ -371,6 +371,12 @@ test("models: a choice is checked for its form, and what is wrong with it is sai
 			if (change.model === "bad") throw new BadChoice("Không có");
 			changes.push(change);
 		},
+		setAccess: async (...given: object[]) => void changes.push(given),
+		test: async (id: string) => {
+			changes.push(`test ${id}`);
+			return ["M"];
+		},
+		drop: async (id: string) => void changes.push(`drop ${id}`),
 	} as never;
 	const { get, post } = open({ ai });
 	assert.deepEqual([(await get("/settings")).model, (await get("/models")).mode], ["M", "off"]);
@@ -380,6 +386,18 @@ test("models: a choice is checked for its form, and what is wrong with it is sai
 	assert.deepEqual(changes, [{ ...choice, key: "k", details: { account: "a" } }]);
 	const bad = await post("/models", { ...change, model: "bad" });
 	assert.deepEqual([bad.status, bad.said], [422, "Không có"]);
+	for (const [path, sent] of [
+		["", { key: " k ", details: { account: " a " } }],
+		["/test", {}],
+		["/remove", {}],
+	] as const)
+		assert.equal((await post(`/models/providers/openai${path}`, sent)).status, 200);
+	assert.deepEqual(changes.splice(1), [
+		["openai", { key: "k", details: { account: "a" } }],
+		"test openai",
+		"drop openai",
+	]);
+	assert.equal((await post("/models/providers/openai", { key: 5 })).status, 400);
 	for (const wrong of [
 		{ part: "x" },
 		{ mode: "try" },

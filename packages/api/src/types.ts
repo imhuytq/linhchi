@@ -210,6 +210,10 @@ export interface ModelsInfo {
 		own: boolean;
 		/** The key itself is never sent. */
 		hasKey: boolean;
+		/** Nothing is missing, so its models can be chosen. */
+		ready: boolean;
+		/** What works with it now, so it cannot be deleted. */
+		usedBy: ("writer" | "decider")[];
 		/** What the service needs besides the key. `value` is empty when it is still missing. */
 		details: { id: ModelDetail; value: string; optional: boolean }[];
 		/** Models that write and use tools. */

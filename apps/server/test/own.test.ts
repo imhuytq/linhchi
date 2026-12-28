@@ -175,3 +175,23 @@ test("a long conversation fits a small model: old results make room first", () =
 		[100_000, 100_000, 95_000, 32_000, 16_000, 100_000],
 	);
 });
+
+test("a server is set up first, and its model is chosen afterwards", async () => {
+	const ai = await open();
+	const of = () => ai.info().providers.find((p) => p.own)!;
+	assert.equal(of().ready, false);
+	await assert.rejects(ai.setAccess("own", { details: { address: "http://127.0.0.1:1/v1" } }), BadChoice);
+	await ai.setAccess("own", { details: { address } });
+	assert.deepEqual([of().ready, of().writers, ai.writer.provider], [true, [], "anthropic"]);
+	assert.deepEqual(await ai.test("own"), ["acme/writer"], "what it has");
+	await ai.change({ part: "writer", provider: "own", model: "" });
+	assert.deepEqual([ai.writer.id, of().usedBy], ["acme/writer", ["writer"]]);
+	assert.deepEqual(await ai.test("own"), ["acme/writer"]);
+
+	// It moved, and has another model there.
+	has.models = [{ id: "acme/next", max_model_len: 40_000 }];
+	const elsewhere = address.replace("127.0.0.1", "localhost");
+	await ai.setAccess("own", { key: KEY, details: { address: elsewhere } });
+	assert.deepEqual([ai.writer.id, ai.writer.baseUrl, readdirSync(secrets)], ["acme/next", elsewhere, ["own-api-key"]]);
+	await assert.rejects(ai.drop("own"), BadChoice);
+});

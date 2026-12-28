@@ -19,7 +19,7 @@ import { hideSecrets, line } from "../text.ts";
 import { asker, type Classify } from "./ask.ts";
 import { type Answers, type Decider, MODES, type Mode, type Questions } from "./decider.ts";
 import type { EngineOptions } from "./engine.ts";
-import { LEAST_CONTEXT, OWN, type OwnModel, ownModel, ownProvider, served, trimAddress } from "./own.ts";
+import { LEAST_CONTEXT, OWN, type OwnModel, ownModel, ownProvider, type Served, served, trimAddress } from "./own.ts";
 import { failed, toolCalls } from "./transcript.ts";
 
 /** What some services need besides a key. Most become part of an address, so their form is checked. `env`: the name Pi knows it under. */
@@ -71,14 +71,17 @@ interface Access {
 	env: Record<string, string>;
 }
 
-export interface ModelChange {
-	part: "writer" | "decider";
+type Part = "writer" | "decider";
+/** What is left out stays as it is stored. */
+export interface GivenAccess {
+	key?: string;
+	details?: Details;
+}
+export interface ModelChange extends GivenAccess {
+	part: Part;
 	provider: string;
 	/** May be empty for a server of the owner that has only one. */
 	model: string;
-	/** Left out: the one that is stored. */
-	key?: string;
-	details?: Details;
 	mode?: Mode;
 }
 /** A choice that cannot be used, worded for the owner. */
@@ -90,6 +93,13 @@ export interface AiOptions {
 	spending: Spending;
 	/** Used until the owner chooses another. */
 	usual: Choice;
+}
+
+/** What a server of the owner answered, and how it was reached. */
+interface Reached {
+	key: string | undefined;
+	found: Served[];
+	details: Details;
 }
 
 /** The model answered, but without calling the tool. */
@@ -213,6 +223,8 @@ export class Ai implements Decider {
 				title: titleOf(p),
 				own: p.id === OWN,
 				hasKey: this.#keys.has(p.id),
+				ready: this.#isReady(p.id),
+				usedBy: this.#usedBy(p.id),
 				details: needs(p.id).map((id) => ({
 					id,
 					value: this.#chosen.details?.[p.id]?.[id] ?? "",
@@ -227,66 +239,195 @@ export class Ai implements Decider {
 		};
 	}
 
+	/** The parts that work with a provider now. */
+	#usedBy(provider: string): Part[] {
+		return [
+			...(this.#writerChoice.provider === provider ? (["writer"] as const) : []),
+			...(this.mode === "on" && this.#chosen.decider?.provider === provider ? (["decider"] as const) : []),
+		];
+	}
+
+	#isReady(provider: string): boolean {
+		const has = this.#chosen.details?.[provider];
+		return (
+			(provider === OWN || this.#keys.has(provider)) && needs(provider).every((id) => has?.[id] || DETAILS[id].optional)
+		);
+	}
+
+	#provider(id: string): Provider {
+		const found = this.#models.getProvider(id);
+		if (!found) throw new BadChoice(say().models.noProvider);
+		return found;
+	}
+
+	/** How to reach a service with what was given, and otherwise with what is stored. */
+	#accessWith(from: Provider, given: GivenAccess): { access: Access; details: Details } {
+		const words = say().models;
+		const apiKey = given.key || this.#keys.get(from.id);
+		if (!apiKey) throw new BadChoice(words.noKey(from.name));
+		const details: Details = {};
+		for (const id of needs(from.id)) {
+			const value = given.details?.[id] || this.#chosen.details?.[from.id]?.[id];
+			if (!value || !DETAILS[id].form.test(value)) throw new BadChoice(words.badDetail(from.name, id));
+			details[id] = value;
+		}
+		return { access: { apiKey, env: environment(from.id, details) }, details };
+	}
+
+	/** Keeps a key that was given, and returns what else is to be saved. */
+	async #keep(provider: string, key: string | undefined, details: Details): Promise<Pick<Chosen, "details">> {
+		if (key) {
+			await this.#o.vault.setKey(secretOf(provider), key);
+			this.#keys.set(provider, key);
+		}
+		return needs(provider).length > 0 ? { details: { ...this.#chosen.details, [provider]: details } } : {};
+	}
+
+	/**
+	 * Keeps the key of a provider, and what else it needs. What works with it now is tried out first, so a wrong key never
+	 * replaces one that works; otherwise that happens when a model of it is chosen. Throws BadChoice.
+	 */
+	async setAccess(provider: string, given: GivenAccess): Promise<void> {
+		const from = this.#provider(provider);
+		if (provider === OWN) return this.#setOwnAccess(given);
+		const { access, details } = this.#accessWith(from, given);
+		for (const part of this.#usedBy(provider)) {
+			const why =
+				part === "writer" ? await this.#tryWriter(this.writer, access) : await this.#tryDecider(this.#decider!, access);
+			if (why !== undefined) throw new BadChoice(say().models.failed(from.name, safely(why, access.apiKey)));
+		}
+		await this.#save({ ...this.#chosen, ...(await this.#keep(provider, given.key, details)) });
+	}
+
+	/** Calls a provider as it is stored. Returns the models that answered. Throws BadChoice. */
+	async test(provider: string): Promise<string[]> {
+		const words = say().models;
+		const from = this.#provider(provider);
+		const title = titleOf(from);
+		if (provider === OWN) {
+			const { own } = this.#chosen;
+			if (!own) return (await this.#reach({})).found.map((m) => m.id);
+			const access = this.#access(OWN);
+			const why = await this.#tryOwn(ownModel(own), access);
+			if (why === undefined) return [own.id];
+			throw new BadChoice(
+				why === NO_CALL ? words.noTools : words.testFailed(title, own.id, safely(why, access.apiKey)),
+			);
+		}
+		const { access } = this.#accessWith(from, {});
+		const used = this.#usedBy(provider);
+		const writers = this.#models.getModels(provider);
+		// Nothing works with it yet: any model shows whether the key is good, so the cheapest one.
+		const cheapest =
+			writers.filter((m) => m.cost.input > 0).sort((a, b) => a.cost.input - b.cost.input)[0] ?? writers[0];
+		const writer = used.includes("writer") ? this.writer : used.length === 0 ? cheapest : undefined;
+		const decider = used.includes("decider")
+			? this.#decider
+			: writer
+				? undefined
+				: this.#models.getModelsOfType("classifier", provider)[0];
+		const tried: string[] = [];
+		for (const [model, why] of [
+			writer && ([writer, await this.#tryWriter(writer, access)] as const),
+			decider && ([decider, await this.#tryDecider(decider, access)] as const),
+		].flatMap((t) => (t ? [t] : []))) {
+			if (why !== undefined) throw new BadChoice(words.testFailed(title, model.id, safely(why, access.apiKey)));
+			tried.push(model.name || model.id);
+		}
+		return tried;
+	}
+
+	/** Deletes the key of a provider, and what else was kept for it. Throws BadChoice while something works with it. */
+	async drop(provider: string): Promise<void> {
+		const title = titleOf(this.#provider(provider));
+		const [part] = this.#usedBy(provider);
+		if (part) throw new BadChoice(say().models.inUse(title, part));
+		await this.#o.vault.dropKey(secretOf(provider));
+		this.#keys.delete(provider);
+		const { [provider]: _, ...details } = this.#chosen.details ?? {};
+		const { decider, own, ...rest } = this.#chosen;
+		await this.#save({
+			...rest,
+			details,
+			...(decider && decider.provider !== provider ? { decider } : {}),
+			...(own && provider !== OWN ? { own } : {}),
+		});
+		if (provider === OWN) this.#models.setProvider(ownProvider());
+	}
+
 	/** Takes over a choice once a short trial call has shown that it works. Throws BadChoice. */
 	async change(change: ModelChange): Promise<void> {
-		const words = say().models;
 		const { part, provider } = change;
-		const from = this.#models.getProvider(provider);
 		if (part === "decider" && change.mode === "off") return this.#save({ ...this.#chosen, mode: "off" });
-		if (part === "writer" && provider === OWN) return this.#changeOwn(change);
+		if (part === "writer" && provider === OWN) return this.#takeOwn(await this.#reach(change), change.model);
 		const model =
 			part === "writer"
 				? this.#models.getModel(provider, change.model)
 				: this.#models.getModelOfType("classifier", provider, change.model);
-		if (!from || !model) throw new BadChoice(say().config.model(change.model));
-		const apiKey = change.key || this.#keys.get(provider);
-		if (!apiKey) throw new BadChoice(words.noKey(from.name));
-		const details: Details = {};
-		for (const id of needs(provider)) {
-			const value = change.details?.[id] || this.#chosen.details?.[provider]?.[id];
-			if (!value || !DETAILS[id].form.test(value)) throw new BadChoice(words.badDetail(from.name, id));
-			details[id] = value;
-		}
-
-		const access: Access = { apiKey, env: environment(provider, details) };
+		if (!model) throw new BadChoice(say().config.model(change.model));
+		const from = this.#provider(provider);
+		const { access, details } = this.#accessWith(from, change);
 		const why =
 			part === "writer"
 				? await this.#tryWriter(model as Writer, access)
 				: await this.#tryDecider(model as DecisionModel, access);
-		if (why !== undefined)
-			throw new BadChoice(words.failed(from.name, line(hideSecrets(why).replaceAll(apiKey, "…"), 300)));
+		if (why !== undefined) throw new BadChoice(say().models.failed(from.name, safely(why, access.apiKey)));
 
-		if (change.key) {
-			await this.#o.vault.setKey(secretOf(provider), change.key);
-			this.#keys.set(provider, change.key);
-		}
 		const choice = { provider, model: change.model };
+		const kept = await this.#keep(provider, change.key, details);
 		await this.#save({
 			...this.#chosen,
-			...(needs(provider).length > 0 ? { details: { ...this.#chosen.details, [provider]: details } } : {}),
+			...kept,
 			...(part === "writer" ? { writer: choice } : { decider: choice, mode: change.mode ?? this.#chosen.mode ?? "on" }),
 		});
 	}
 
-	/** The same for a server of the owner, which says itself what it has. */
-	async #changeOwn(change: ModelChange): Promise<void> {
+	/** Asks a server of the owner what it has. */
+	async #reach(given: GivenAccess): Promise<Reached> {
 		const words = say().models;
 		const old = this.#chosen.details?.[OWN];
-		const address = trimAddress(change.details?.address || old?.address || "");
-		const typed = change.details?.context ?? old?.context ?? "";
+		const address = trimAddress(given.details?.address || old?.address || "");
+		const typed = given.details?.context ?? old?.context ?? "";
 		if (!DETAILS.address.form.test(address)) throw new BadChoice(words.badDetail(words.own, "address"));
 		if (typed && !DETAILS.context.form.test(typed)) throw new BadChoice(words.badDetail(words.own, "context"));
 		// A key goes only to the server that it was given for.
-		const key = change.key || (address === old?.address ? this.#keys.get(OWN) : undefined);
-		const safe = (why: string) => line(hideSecrets(key ? why.replaceAll(key, "…") : why), 300);
-
+		const key = given.key || (address === old?.address ? this.#keys.get(OWN) : undefined);
 		const found = await served(address, key).catch((error) => {
-			throw new BadChoice(words.unreachable(address, safe(reason(error))));
+			throw new BadChoice(words.unreachable(address, safely(reason(error), key)));
 		});
 		if (found === 401 || found === 403) throw new BadChoice(words.keyRefused(address));
 		if (typeof found === "number") throw new BadChoice(words.noList(address, found));
+		return { key, found, details: { address, ...(typed ? { context: typed } : {}) } };
+	}
+
+	/** Whether there is a key at all is news too: the one of another address is not kept. */
+	async #keepOwn({ key, details }: Reached): Promise<Pick<Chosen, "details">> {
+		if (!key) {
+			await this.#o.vault.dropKey(secretOf(OWN));
+			this.#keys.delete(OWN);
+		}
+		return this.#keep(OWN, key, details);
+	}
+
+	async #setOwnAccess(given: GivenAccess): Promise<void> {
+		const reached = await this.#reach(given);
+		if (this.#writerChoice.provider === OWN) {
+			// Another server may have another model.
+			const { model } = this.#writerChoice;
+			return this.#takeOwn(reached, reached.found.some((m) => m.id === model) ? model : "");
+		}
+		const { own: _, ...chosen } = this.#chosen;
+		await this.#save({ ...chosen, ...(await this.#keepOwn(reached)) });
+		this.#models.setProvider(ownProvider());
+	}
+
+	/** Lets a model of the owner's server write, once it was tried out. Without a name the only one it has. */
+	async #takeOwn(reached: Reached, model: string): Promise<void> {
+		const words = say().models;
+		const { key, found, details } = reached;
+		const { address = "", context: typed } = details;
 		const names = found.map((m) => m.id);
-		const chosen = change.model ? found.find((m) => m.id === change.model) : found.length === 1 ? found[0] : undefined;
+		const chosen = model ? found.find((m) => m.id === model) : found.length === 1 ? found[0] : undefined;
 		if (!chosen) throw new BadChoice(words.which(names.slice(0, 20)));
 		const context = Number(typed) || chosen.context;
 		if (!context) throw new BadChoice(words.contextNeeded);
@@ -295,16 +436,14 @@ export class Ai implements Decider {
 
 		const own: OwnModel = { id: chosen.id, address, context };
 		const why = await this.#tryOwn(ownModel(own), { apiKey: key ?? NO_KEY, env: {} });
-		if (why !== undefined) throw new BadChoice(why === NO_CALL ? words.noTools : words.failed(words.own, safe(why)));
+		if (why !== undefined)
+			throw new BadChoice(why === NO_CALL ? words.noTools : words.failed(words.own, safely(why, key)));
 
-		if (change.key) await this.#o.vault.setKey(secretOf(OWN), change.key);
-		else if (!key) await this.#o.vault.dropKey(secretOf(OWN));
-		if (key) this.#keys.set(OWN, key);
-		else this.#keys.delete(OWN);
+		const kept = await this.#keepOwn(reached);
 		await this.#save({
 			...this.#chosen,
 			own,
-			details: { ...this.#chosen.details, [OWN]: { address, ...(typed ? { context: typed } : {}) } },
+			...kept,
 			writer: { provider: OWN, model: own.id },
 		});
 		this.#models.setProvider(ownProvider(own));
@@ -362,6 +501,8 @@ export class Ai implements Decider {
 
 const environment = (provider: string, details: Details = {}): Record<string, string> =>
 	Object.fromEntries(needs(provider).flatMap((id) => (DETAILS[id].env ? [[DETAILS[id].env, details[id] ?? ""]] : [])));
+/** What a service said, for the owner. It may repeat the key. */
+const safely = (why: string, key: string | undefined) => line(hideSecrets(key ? why.replaceAll(key, "…") : why), 300);
 /** fetch() hides why behind "fetch failed". */
 const reason = (error: unknown) => {
 	const { message, cause } = error as Error & { cause?: { code?: string; message?: string } };
