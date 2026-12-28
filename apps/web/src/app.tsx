@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { Navigate, NavLink, Route, Routes, useLocation } from "react-router";
+import { Broken } from "@/components/broken";
 import { Problem } from "@/components/page";
 import { Button } from "@/components/ui/button";
 import { say, speak } from "@/i18n/say";
@@ -136,22 +137,24 @@ function Shell({ assistant }: { assistant: string }) {
 							</div>
 						)}
 						<div className="flex min-h-0 flex-1">
-							<Routes>
-								{["/", "/main"].map((path) => (
-									<Route key={path} path={path} element={<EverythingPage />} />
-								))}
-								<Route path="/c/:id" element={<ChannelPage />} />
-								<Route path="/new" element={<NewChannelPage />} />
-								<Route path="/chat" element={<OthersPage />} />
-								<Route path="/chat/:id" element={<OtherPage />} />
-								<Route path="/schedules" element={<SchedulesPage />} />
-								<Route path="/memory" element={<MemoryPage />} />
-								<Route path="/scripts" element={<ScriptsPage />} />
-								<Route path="/costs" element={<CostsPage />} />
-								<Route path="/connections" element={<ConnectionsPage />} />
-								<Route path="/settings" element={<SettingsPage />} />
-								<Route path="*" element={<Navigate to="/" replace />} />
-							</Routes>
+							<Broken at={pathname}>
+								<Routes>
+									{["/", "/main"].map((path) => (
+										<Route key={path} path={path} element={<EverythingPage />} />
+									))}
+									<Route path="/c/:id" element={<ChannelPage />} />
+									<Route path="/new" element={<NewChannelPage />} />
+									<Route path="/chat" element={<OthersPage />} />
+									<Route path="/chat/:id" element={<OtherPage />} />
+									<Route path="/schedules" element={<SchedulesPage />} />
+									<Route path="/memory" element={<MemoryPage />} />
+									<Route path="/scripts" element={<ScriptsPage />} />
+									<Route path="/costs" element={<CostsPage />} />
+									<Route path="/connections" element={<ConnectionsPage />} />
+									<Route path="/settings" element={<SettingsPage />} />
+									<Route path="*" element={<Navigate to="/" replace />} />
+								</Routes>
+							</Broken>
 						</div>
 					</main>
 				)}

@@ -3,6 +3,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router";
 import { App } from "@/app";
+import { Broken } from "@/components/broken";
 import { Toaster } from "@/components/ui/sonner";
 import { client } from "@/lib/data";
 import "./index.css";
@@ -16,7 +17,9 @@ createRoot(document.getElementById("root")!).render(
 	<StrictMode>
 		<QueryClientProvider client={client}>
 			<BrowserRouter>
-				<App />
+				<Broken>
+					<App />
+				</Broken>
 			</BrowserRouter>
 			<Toaster position="top-center" />
 		</QueryClientProvider>
