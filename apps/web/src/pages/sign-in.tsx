@@ -29,7 +29,7 @@ export function SignIn({ by }: { by: "token" | "access" }) {
 				{by === "access" ? (
 					<>
 						<p className="text-sm text-muted-foreground">{words.expired}</p>
-						<Button onClick={() => location.reload()}>{words.again}</Button>
+						<Button onPress={() => location.reload()}>{words.again}</Button>
 					</>
 				) : (
 					<form onSubmit={submit} className="flex flex-col gap-3">
@@ -48,7 +48,7 @@ export function SignIn({ by }: { by: "token" | "access" }) {
 						<p id="token-error" aria-live="polite" className="text-sm text-destructive">
 							{error}
 						</p>
-						<Button type="submit" disabled={busy || !token.trim()}>
+						<Button type="submit" isDisabled={busy || !token.trim()}>
 							{words.enter}
 						</Button>
 					</form>

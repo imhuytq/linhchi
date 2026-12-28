@@ -25,7 +25,7 @@ export const Quiet = ({ children }: { children: ReactNode }) => (
 export const Problem = ({ retry }: { retry: () => unknown }) => (
 	<div className="flex items-center gap-3 text-sm">
 		{say().notLoaded}
-		<Button size="sm" variant="outline" onClick={() => retry()}>
+		<Button size="sm" variant="outline" onPress={() => retry()}>
 			{say().retry}
 		</Button>
 	</div>

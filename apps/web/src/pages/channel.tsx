@@ -8,7 +8,8 @@ import { Chat, type Entry } from "@/components/chat";
 import { Page, Problem, Quiet } from "@/components/page";
 import { RequestCard } from "@/components/request-card";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
 import { say } from "@/i18n/say";
 import {
 	type ApprovalInfo,
@@ -32,16 +33,13 @@ export const isMine = (r: RequestInfo) => r.waitsOn === "owner" || r.drafts.leng
 
 /** The way back to the list, which a phone shows on a page of its own. */
 export const Back = () => (
-	<Button
-		size="icon-sm"
-		variant="ghost"
-		className="-ms-2 md:hidden"
+	<Link
+		to="/"
 		aria-label={say().nav.back}
-		nativeButton={false}
-		render={<Link to="/" />}
+		className={cn(buttonVariants({ size: "icon-sm", variant: "ghost" }), "-ms-2 md:hidden")}
 	>
 		<ArrowLeftIcon />
-	</Button>
+	</Link>
 );
 
 const Label = ({ topic }: { topic: TopicInfo }) => (
@@ -81,10 +79,10 @@ function Proposal({ idea }: { idea: TopicList["proposals"][number] }) {
 			</p>
 			{idea.about && <p className="outside text-xs text-muted-foreground">{idea.about}</p>}
 			<div className="flex gap-2">
-				<Button size="sm" disabled={press.isPending} onClick={() => answer("make")}>
+				<Button size="sm" isDisabled={press.isPending} onPress={() => answer("make")}>
 					{words.make}
 				</Button>
-				<Button size="sm" variant="ghost" disabled={press.isPending} onClick={() => answer("no")}>
+				<Button size="sm" variant="ghost" isDisabled={press.isPending} onPress={() => answer("no")}>
 					{words.dontMake}
 				</Button>
 			</div>
@@ -170,22 +168,24 @@ function Feed({ list, topic }: { list: TopicList; topic?: TopicInfo }) {
 						size="sm"
 						variant={onlyWaiting ? "outline" : "default"}
 						className="shrink-0 rounded-full"
-						onClick={() => setOnlyWaiting(!onlyWaiting)}
+						onPress={() => setOnlyWaiting(!onlyWaiting)}
 					>
 						{onlyWaiting ? words.showAll : words.waiting(count)}
 					</Button>
 				)}
 				{topic && (
-					<Button
-						size="icon-sm"
-						variant="ghost"
-						aria-label={words.change}
-						title={words.change}
-						aria-expanded={editing}
-						onClick={() => setEditing(!editing)}
-					>
-						<PencilIcon />
-					</Button>
+					<TooltipTrigger delay={600}>
+						<Button
+							size="icon-sm"
+							variant="ghost"
+							aria-label={words.change}
+							aria-expanded={editing}
+							onPress={() => setEditing(!editing)}
+						>
+							<PencilIcon />
+						</Button>
+						<Tooltip>{words.change}</Tooltip>
+					</TooltipTrigger>
 				)}
 			</header>
 			{topic && editing && <Editing topic={topic} onClose={() => setEditing(false)} />}
@@ -231,7 +231,7 @@ function Editing({ topic, onClose }: { topic: TopicInfo; onClose: () => void }) 
 		<div className="border-b bg-muted/40 px-4 py-4">
 			<div className="mx-auto flex max-w-3xl flex-col gap-3">
 				<ChannelForm topic={topic} onDone={onClose}>
-					<Button type="button" size="sm" variant="ghost" onClick={onClose}>
+					<Button type="button" size="sm" variant="ghost" onPress={onClose}>
 						{say().cancel}
 					</Button>
 					<Button
@@ -239,8 +239,8 @@ function Editing({ topic, onClose }: { topic: TopicInfo; onClose: () => void }) 
 						size="sm"
 						variant="outline"
 						className="ms-auto"
-						disabled={save.isPending}
-						onClick={() => turn(!topic.closed)}
+						isDisabled={save.isPending}
+						onPress={() => turn(!topic.closed)}
 					>
 						{topic.closed ? words.reopen : words.close}
 					</Button>

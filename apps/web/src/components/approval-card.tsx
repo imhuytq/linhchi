@@ -19,11 +19,7 @@ function Diff({ text }: { text: string }) {
 				{text.split("\n").map((line, i) => {
 					const variant = line.startsWith("+") ? "added" : line.startsWith("-") ? "removed" : "default";
 					return (
-						<CodeBlockLine
-							key={i}
-							variant={variant}
-							className={line.startsWith(FILE) ? "font-semibold" : variant === "added" ? "bg-primary/10" : undefined}
-						>
+						<CodeBlockLine key={i} variant={variant} className={line.startsWith(FILE) ? "font-semibold" : undefined}>
 							{variant === "default" ? line : ` ${line.slice(1)}`}
 						</CodeBlockLine>
 					);
@@ -39,7 +35,7 @@ function LongDiff({ approval }: { approval: string }) {
 	const { data, isError } = useDiff(approval, open);
 	if (data) return <Diff text={data} />;
 	return (
-		<Button variant="outline" size="sm" onClick={() => setOpen(true)} disabled={open && !isError}>
+		<Button variant="outline" size="sm" onPress={() => setOpen(true)} isDisabled={open && !isError}>
 			<ChevronDownIcon />
 			{isError ? words.notLoaded : open ? words.loading : words.showAll}
 		</Button>
@@ -72,10 +68,10 @@ export function ApprovalCard({ approval: a, from }: { approval: ApprovalInfo; fr
 			{start >= 0 && <Diff text={rest.slice(start).join("\n")} />}
 			{a.longDiff && <LongDiff approval={a.id} />}
 			<footer className="flex flex-wrap items-center gap-2">
-				<Button onClick={() => answer(true)} disabled={decide.isPending}>
+				<Button onPress={() => answer(true)} isDisabled={decide.isPending}>
 					{a.kind === "confirm" ? words.agree : words.approve}
 				</Button>
-				<Button variant="outline" onClick={() => answer(false)} disabled={decide.isPending}>
+				<Button variant="outline" onPress={() => answer(false)} isDisabled={decide.isPending}>
 					{words.deny}
 				</Button>
 				<span className="ms-auto text-xs text-muted-foreground">

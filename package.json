@@ -13,6 +13,7 @@
 	"scripts": {
 		"setup": "node apps/server/src/cli/setup.ts",
 		"web": "npm run build -w apps/web",
+		"dev": "npm run dev -w apps/web",
 		"start": "node apps/server/src/main.ts",
 		"chat": "node apps/server/src/cli/chat.ts",
 		"connect": "node apps/server/src/cli/connect.ts",

@@ -52,7 +52,7 @@ export function ChannelForm({
 				)}
 			</Field>
 			<div className="flex flex-wrap gap-2">
-				<Button type="submit" size="sm" disabled={save.isPending || !title.trim()}>
+				<Button type="submit" size="sm" isDisabled={save.isPending || !title.trim()}>
 					{topic ? say().save : words.make}
 				</Button>
 				{children}

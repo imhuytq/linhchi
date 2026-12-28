@@ -22,6 +22,7 @@ export const en = ({ assistant }: Names) => ({
 	edit: "Edit",
 	add: "Add",
 	remove: "Delete",
+	nothingFound: "Nothing found.",
 	removeForGood: "Delete for good",
 	gone: "This is no longer there",
 	notSaved: "Could not save, please try again",
@@ -260,7 +261,7 @@ export const en = ({ assistant }: Names) => ({
 		empty: "No skills are installed.",
 		wrong: "Not usable",
 	},
-	settings: { model: (name: string) => `Model: ${name}` },
+	settings: { profile: "Profile", model: (name: string) => `Model: ${name}` },
 	models: {
 		writer: "Model that writes",
 		writerNote: "Answers you, sums up, drafts messages and does the work with your services.",
@@ -347,7 +348,6 @@ export const en = ({ assistant }: Names) => ({
 		removed: "Removed, together with its keys",
 	},
 	profile: {
-		you: `You and ${assistant}`,
 		language: "Language",
 		assistant: "Name of the assistant",
 		owner: "What it calls you",

@@ -1,8 +1,7 @@
 import { useState } from "react";
 import { DayChart } from "@/components/day-chart";
-import { Section } from "@/components/form";
+import { BarePick, Section } from "@/components/form";
 import { Page, Problem, Quiet } from "@/components/page";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { say } from "@/i18n/say";
 import { useCosts } from "@/lib/data";
 import { dayName, usd, whole } from "@/lib/text";
@@ -27,13 +26,12 @@ export function CostsPage() {
 	const spent = days.filter((d) => d.calls > 0).reverse();
 	return (
 		<Page title={say().nav.costs} note={words.note}>
-			<NativeSelect aria-label={words.range} value={count} onChange={(event) => setCount(Number(event.target.value))}>
-				{[7, 30, 90].map((n) => (
-					<NativeSelectOption key={n} value={n}>
-						{words.lastDays(n)}
-					</NativeSelectOption>
-				))}
-			</NativeSelect>
+			<BarePick
+				label={words.range}
+				value={String(count)}
+				all={[7, 30, 90].map((n) => ({ value: String(n), label: words.lastDays(n) }))}
+				onChange={(n) => setCount(Number(n))}
+			/>
 			{isError && <Problem retry={refetch} />}
 			{data && (
 				<div className={cn("flex flex-col gap-3", isPlaceholderData && "opacity-60")}>

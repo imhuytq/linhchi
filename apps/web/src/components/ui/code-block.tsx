@@ -89,7 +89,7 @@ function CodeBlockCopyButton({
   variant = "ghost",
   size = "icon-xs",
   className,
-  onClick,
+  onPress,
   ...props
 }: React.ComponentProps<typeof Button> & { value: string }) {
   const [copied, setCopied] = React.useState(false)
@@ -112,8 +112,8 @@ function CodeBlockCopyButton({
         size={size}
         aria-label={copied ? "Copied" : "Copy"}
         className={cn(className)}
-        onClick={(event) => {
-          onClick?.(event)
+        onPress={(event) => {
+          onPress?.(event)
           navigator.clipboard
             .writeText(value)
             .then(() => setCopied(true))

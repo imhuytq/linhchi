@@ -166,7 +166,7 @@ export function App() {
 		return (
 			<main className="flex min-h-dvh flex-col items-center justify-center gap-3 text-sm">
 				{say().noServer}
-				<Button variant="outline" onClick={() => refetch()}>
+				<Button variant="outline" onPress={() => refetch()}>
 					{say().retry}
 				</Button>
 			</main>

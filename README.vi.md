@@ -181,7 +181,7 @@ Vì vậy chưa thêm vector. Nên đo lại bằng câu hỏi thật của bạ
 - **Dừng** bỏ cả tin và thẻ đang chờ của hội thoại đó, như `/stop`.
 - **Đăng nhập:** khoá đổi lấy cookie HttpOnly dùng 30 ngày, trang không giữ khoá. Sai 10 lần trong một phút thì phải chờ. Thay `api-token` rồi khởi động lại là mọi phiên hết hạn.
 - **Nội dung từ ngoài** (Slack, thư, code) chỉ hiện dạng chữ: không chạy HTML, không tải ảnh, trang chỉ được nối tới chính máy chủ này.
-- **Phát triển:** `npm start`, rồi `npm run dev -w apps/web` mở cổng 5173. `VITE_API_URL` đổi địa chỉ máy chủ khi dựng.
+- **Phát triển:** `npm start`, rồi ở tab khác `npm run dev` và mở http://127.0.0.1:8788. Sửa code trong `apps/web` là trang đổi ngay, không cần dựng lại; dữ liệu là của server đang chạy. `LINHCHI_SERVER` chỉ tới server ở địa chỉ khác. `VITE_API_URL` đổi địa chỉ máy chủ khi dựng.
 - **Giới hạn:** chỉ có chữ, chưa gửi được ảnh, file, giọng nói. Cookie dùng chung cho mọi cổng của `127.0.0.1`, nên app khác chạy trên máy này ở cùng địa chỉ có thể nhận được nó khi bạn mở app đó.
 
 ## HTTP

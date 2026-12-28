@@ -1,11 +1,11 @@
 import { PlusIcon } from "lucide-react";
 import { type FormEvent, useState } from "react";
-import { Field, RemoveButton, useSave } from "@/components/form";
+import { Choices, Field, Pick, RemoveButton, useSave } from "@/components/form";
 import { Page, Problem, Quiet } from "@/components/page";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Field as FieldBox, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { say } from "@/i18n/say";
@@ -43,14 +43,16 @@ function ScheduleForm({ schedule: s, onClose }: { schedule?: ScheduleInfo; onClo
 				{(id) => <Input id={id} value={title} maxLength={100} onChange={(e) => setTitle(e.target.value)} />}
 			</Field>
 			{!watching && (
-				<Field label={words.kind} hint={kind === "remind" ? words.remindHint : words.doHint}>
-					{(id) => (
-						<NativeSelect id={id} value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
-							<NativeSelectOption value="remind">{words.remindMe}</NativeSelectOption>
-							<NativeSelectOption value="do">{words.doIt}</NativeSelectOption>
-						</NativeSelect>
-					)}
-				</Field>
+				<Pick
+					label={words.kind}
+					hint={kind === "remind" ? words.remindHint : words.doHint}
+					value={kind}
+					all={[
+						{ value: "remind", label: words.remindMe },
+						{ value: "do", label: words.doIt },
+					]}
+					onChange={setKind}
+				/>
 			)}
 			<Field label={watching ? words.watchWhat : kind === "remind" ? words.reminder : words.task}>
 				{(id) => <Textarea id={id} value={text} maxLength={4000} onChange={(e) => setText(e.target.value)} />}
@@ -60,24 +62,19 @@ function ScheduleForm({ schedule: s, onClose }: { schedule?: ScheduleInfo; onClo
 					{(id) => <Input id={id} value={until} maxLength={300} onChange={(e) => setUntil(e.target.value)} />}
 				</Field>
 			)}
-			<div className="flex flex-wrap items-end gap-3">
-				<Field label={words.when}>
-					{(id) => (
-						<NativeSelect
-							id={id}
-							value={repeat?.every ?? "once"}
-							onChange={(e) =>
-								e.target.value === "once" ? setRepeat(undefined) : change({ every: e.target.value as Repeat["every"] })
-							}
-						>
-							{!watching && <NativeSelectOption value="once">{words.once}</NativeSelectOption>}
-							<NativeSelectOption value="day">{words.daily}</NativeSelectOption>
-							<NativeSelectOption value="workday">{words.workdays}</NativeSelectOption>
-							<NativeSelectOption value="week">{words.weekly}</NativeSelectOption>
-							<NativeSelectOption value="custom">{words.custom}</NativeSelectOption>
-						</NativeSelect>
-					)}
-				</Field>
+			<div className="grid items-end gap-3 sm:grid-cols-2">
+				<Pick
+					label={words.when}
+					value={repeat?.every ?? "once"}
+					all={[
+						...(watching ? [] : [{ value: "once" as const, label: words.once }]),
+						{ value: "day", label: words.daily },
+						{ value: "workday", label: words.workdays },
+						{ value: "week", label: words.weekly },
+						{ value: "custom", label: words.custom },
+					]}
+					onChange={(every) => (every === "once" ? setRepeat(undefined) : change({ every }))}
+				/>
 				{!repeat ? (
 					<Field label={words.at(clockPlace())}>
 						{(id) => <Input id={id} type="datetime-local" value={once} onChange={(e) => setOnce(e.target.value)} />}
@@ -108,36 +105,24 @@ function ScheduleForm({ schedule: s, onClose }: { schedule?: ScheduleInfo; onClo
 				)}
 			</div>
 			{repeat?.every === "week" && (
-				<fieldset className="flex flex-wrap gap-2">
-					<legend className="sr-only">{words.daysOfWeek}</legend>
-					{WEEK.map((d) => {
-						const on = repeat.days.includes(d);
-						return (
-							<Button
-								key={d}
-								type="button"
-								size="sm"
-								variant={on ? "default" : "outline"}
-								aria-pressed={on}
-								onClick={() => change({ days: on ? repeat.days.filter((x) => x !== d) : [...repeat.days, d] })}
-							>
-								{say().weekdays[d]}
-							</Button>
-						);
-					})}
-				</fieldset>
+				<Choices
+					label={words.daysOfWeek}
+					all={WEEK.map((d) => ({ value: d, label: say().weekdays[d]! }))}
+					chosen={repeat.days}
+					onChange={(days) => change({ days })}
+				/>
 			)}
 			{!watching && (
-				<div className="flex items-center gap-2">
-					<Switch id="with-requests" checked={withRequests} onCheckedChange={setWithRequests} />
-					<label htmlFor="with-requests">{words.withRequests}</label>
-				</div>
+				<FieldBox orientation="horizontal">
+					<Switch id="with-requests" isSelected={withRequests} onChange={setWithRequests} />
+					<FieldLabel htmlFor="with-requests">{words.withRequests}</FieldLabel>
+				</FieldBox>
 			)}
 			<div className="flex gap-2">
-				<Button type="submit" disabled={busy || !complete}>
+				<Button type="submit" isDisabled={busy || !complete}>
 					{s ? say().save : words.add}
 				</Button>
-				<Button type="button" variant="ghost" onClick={onClose}>
+				<Button type="button" variant="ghost" onPress={onClose}>
 					{say().cancel}
 				</Button>
 			</div>
@@ -162,9 +147,9 @@ function ScheduleRow({ schedule: s, onEdit }: { schedule: ScheduleInfo; onEdit: 
 				<Badge variant="secondary">{words.kinds[s.kind]}</Badge>
 				<Switch
 					aria-label={words.turnOn(s.title)}
-					checked={!s.paused}
-					disabled={busy}
-					onCheckedChange={(on) => save(`${path}/${on ? "resume" : "pause"}`)}
+					isSelected={!s.paused}
+					isDisabled={busy}
+					onChange={(on) => save(`${path}/${on ? "resume" : "pause"}`)}
 				/>
 			</header>
 			<p className="outside line-clamp-3 text-muted-foreground">{s.text}</p>
@@ -176,14 +161,14 @@ function ScheduleRow({ schedule: s, onEdit }: { schedule: ScheduleInfo; onEdit: 
 			)}
 			{!s.paused && s.perDay > 24 && <p className="text-xs text-destructive">{words.often(s.perDay)}</p>}
 			<footer className="flex flex-wrap gap-2">
-				<Button size="sm" variant="outline" onClick={onEdit}>
+				<Button size="sm" variant="outline" onPress={onEdit}>
 					{say().edit}
 				</Button>
 				<Button
 					size="sm"
 					variant="outline"
-					disabled={busy || s.soon}
-					onClick={() => save(`${path}/run`, {}, undefined, words.willRun)}
+					isDisabled={busy || s.soon}
+					onPress={() => save(`${path}/run`, {}, undefined, words.willRun)}
 				>
 					{s.soon ? words.soon : words.run}
 				</Button>
@@ -204,7 +189,7 @@ export function SchedulesPage() {
 			{editing === "new" ? (
 				<ScheduleForm onClose={close} />
 			) : (
-				<Button variant="outline" className="self-start" onClick={() => setEditing("new")}>
+				<Button variant="outline" className="self-start" onPress={() => setEditing("new")}>
 					<PlusIcon /> {words.add}
 				</Button>
 			)}

@@ -17,6 +17,7 @@ import {
 	MessageScrollerViewport,
 } from "@/components/ui/message-scroller";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
 import {
 	Trace,
 	TraceCollapsible,
@@ -106,8 +107,8 @@ function Remembered({ note }: { note: MemoryInfo["notes"][number] }) {
 				size="xs"
 				variant="ghost"
 				className="-mt-1 shrink-0"
-				disabled={busy}
-				onClick={() => save(`/notes/${note.id}/remove`, {}, undefined, words.forgotten)}
+				isDisabled={busy}
+				onPress={() => save(`/notes/${note.id}/remove`, {}, undefined, words.forgotten)}
 			>
 				{words.forget}
 			</Button>
@@ -220,30 +221,32 @@ function Composer({
 					{request && (
 						<span className="flex items-center gap-1 text-xs">
 							{words.about(request)}
-							<InputGroupButton size="icon-xs" aria-label={say().cancel} onClick={() => onRequest?.(undefined)}>
+							<InputGroupButton size="icon-xs" aria-label={say().cancel} onPress={() => onRequest?.(undefined)}>
 								<XIcon />
 							</InputGroupButton>
 						</span>
 					)}
 					<span className="ms-auto flex gap-2">
 						{running && (
-							<InputGroupButton
-								size="icon-sm"
-								variant="outline"
-								className="rounded-full"
-								aria-label={words.stop}
-								title={words.stop}
-								onClick={() => stopThread(thread).catch(() => toast.error(words.notStopped))}
-							>
-								<SquareIcon />
-							</InputGroupButton>
+							<TooltipTrigger delay={600}>
+								<InputGroupButton
+									size="icon-sm"
+									variant="outline"
+									className="rounded-full"
+									aria-label={words.stop}
+									onPress={() => stopThread(thread).catch(() => toast.error(words.notStopped))}
+								>
+									<SquareIcon />
+								</InputGroupButton>
+								<Tooltip>{words.stop}</Tooltip>
+							</TooltipTrigger>
 						)}
 						<InputGroupButton
 							type="submit"
 							size="icon-sm"
 							variant="default"
 							className="rounded-full"
-							disabled={!text.trim() || send.isPending}
+							isDisabled={!text.trim() || send.isPending}
 							aria-label={words.send}
 						>
 							<ArrowUpIcon />
@@ -303,7 +306,7 @@ export function Chat({
 				) : isError ? (
 					<div className="flex h-full flex-col items-center justify-center gap-3 text-sm">
 						{words.notLoaded}
-						<Button variant="outline" size="sm" onClick={() => refetch()}>
+						<Button variant="outline" size="sm" onPress={() => refetch()}>
 							{say().retry}
 						</Button>
 					</div>
@@ -318,7 +321,7 @@ export function Chat({
 								<MessageScrollerContent className="gap-5 py-4">
 									{hasNextPage && (
 										<MessageScrollerItem messageId="older" className="text-center">
-											<Button variant="ghost" size="sm" disabled={isFetchingNextPage} onClick={() => fetchNextPage()}>
+											<Button variant="ghost" size="sm" isDisabled={isFetchingNextPage} onPress={() => fetchNextPage()}>
 												{words.older}
 											</Button>
 										</MessageScrollerItem>

@@ -1,9 +1,31 @@
 import { type ReactNode, useId, useState } from "react";
+import type { Key } from "react-aria-components";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import {
+	Combobox,
+	ComboboxContent,
+	ComboboxEmpty,
+	ComboboxInput,
+	ComboboxItem,
+	ComboboxList,
+} from "@/components/ui/combobox";
+import { Field as FieldBox, FieldDescription, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
+import {
+	Select,
+	SelectContent,
+	SelectGroup,
+	SelectItem,
+	SelectLabel,
+	SelectTrigger,
+	SelectValue,
+} from "@/components/ui/select";
+import { Spinner } from "@/components/ui/spinner";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { say } from "@/i18n/say";
 import { ApiError } from "@/lib/api";
 import { useChange } from "@/lib/data";
+import { cn } from "@/lib/utils";
 
 /** Sends a change and tells how it went. `then` runs only when it was made. */
 export function useSave() {
@@ -34,18 +56,116 @@ export function Field({
 	children,
 }: {
 	label: string;
-	hint?: string;
+	hint?: string | undefined;
 	children: (id: string) => ReactNode;
 }) {
 	const id = useId();
 	return (
-		<div className="flex min-w-0 flex-col gap-1.5">
-			<label htmlFor={id} className="font-medium">
-				{label}
-			</label>
+		<FieldBox className="min-w-0">
+			<FieldLabel htmlFor={id}>{label}</FieldLabel>
 			{children(id)}
-			{hint && <p className="text-xs text-muted-foreground">{hint}</p>}
-		</div>
+			{hint && <FieldDescription>{hint}</FieldDescription>}
+		</FieldBox>
+	);
+}
+
+export type Option<T extends string = string> = { value: T; label: string };
+
+type PickProps<T extends string> = {
+	label: string;
+	value: T;
+	/** With `options` for choices that belong together. */
+	all: (Option<T> | { label: string; options: Option<T>[] })[];
+	onChange: (value: T) => void;
+};
+
+/** One of a few choices, without a visible label unless it is within a field, whose `id` it takes. */
+export function BarePick<T extends string>({
+	label,
+	value,
+	all,
+	onChange,
+	id,
+	disabled = false,
+	className,
+}: PickProps<T> & { id?: string; disabled?: boolean; className?: string }) {
+	const groups = all.filter((o) => "options" in o);
+	const single = all.filter((o) => !("options" in o)) as Option<T>[];
+	const item = (o: Option<T>) => (
+		<SelectItem key={o.value} id={o.value}>
+			{o.label}
+		</SelectItem>
+	);
+	return (
+		<Select
+			aria-label={label}
+			className={cn(id && "w-full", className)}
+			value={value}
+			isDisabled={disabled}
+			onChange={(key) => key !== null && onChange(key as T)}
+		>
+			<SelectTrigger {...(id ? { id } : { size: "sm" })}>
+				<SelectValue />
+			</SelectTrigger>
+			<SelectContent>
+				{single.length > 0 && <SelectGroup aria-label={label}>{single.map(item)}</SelectGroup>}
+				{groups.map((g) => (
+					<SelectGroup key={g.label}>
+						<SelectLabel>{g.label}</SelectLabel>
+						{g.options.map(item)}
+					</SelectGroup>
+				))}
+			</SelectContent>
+		</Select>
+	);
+}
+
+/** One of a few choices, with its label above it. */
+export const Pick = <T extends string>({ hint, ...props }: PickProps<T> & { hint?: string | undefined }) => (
+	<Field label={props.label} hint={hint}>
+		{(id) => <BarePick id={id} {...props} />}
+	</Field>
+);
+
+/** One of many choices, found by typing. With `free`, what was typed counts even when it is not in the list. */
+export function Find<T extends string>({
+	label,
+	hint,
+	value,
+	all,
+	onChange,
+	free = false,
+}: {
+	label: string;
+	hint?: string | undefined;
+	value: T;
+	all: Option<T>[];
+	onChange: (value: T) => void;
+	free?: boolean;
+}) {
+	return (
+		<Field label={label} hint={hint}>
+			{(id) => (
+				<Combobox
+					aria-label={label}
+					allowsEmptyCollection
+					{...(free
+						? { allowsCustomValue: true, inputValue: value, onInputChange: (text: string) => onChange(text as T) }
+						: { value, onChange: (key: Key | null) => key !== null && onChange(key as T) })}
+				>
+					<ComboboxInput id={id} />
+					<ComboboxContent>
+						<ComboboxList renderEmptyState={() => <ComboboxEmpty>{say().nothingFound}</ComboboxEmpty>}>
+							{all.map((o) => (
+								<ComboboxItem key={o.value} id={o.value}>
+									{o.label}
+								</ComboboxItem>
+							))}
+						</ComboboxList>
+					</ComboboxContent>
+				</Combobox>
+			)}
+		</Field>
 	);
 }
 
@@ -62,42 +182,50 @@ export function Choices<T extends string | number>({
 	onChange: (chosen: T[]) => void;
 }) {
 	return (
-		<fieldset className="flex flex-wrap gap-2">
-			<legend className="pb-1.5 font-medium">{label}</legend>
-			{all.map(({ value, label: name }) => {
-				const on = chosen.includes(value);
-				return (
-					<Button
-						key={value}
-						type="button"
-						size="sm"
-						variant={on ? "default" : "outline"}
-						aria-pressed={on}
-						onClick={() => onChange(on ? chosen.filter((v) => v !== value) : [...chosen, value])}
-					>
+		<FieldSet className="gap-0">
+			<FieldLegend variant="label">{label}</FieldLegend>
+			<ToggleGroup
+				aria-label={label}
+				className="flex-wrap"
+				variant="outline"
+				size="sm"
+				selectionMode="multiple"
+				selectedKeys={chosen}
+				onSelectionChange={(keys) => onChange([...keys] as T[])}
+			>
+				{all.map(({ value, label: name }) => (
+					<ToggleGroupItem key={value} id={value}>
 						{name}
-					</Button>
-				);
-			})}
-		</fieldset>
+					</ToggleGroupItem>
+				))}
+			</ToggleGroup>
+		</FieldSet>
 	);
 }
+
+/** The button that sends a form. Turns while it is under way. */
+export const Save = ({ busy, children }: { busy: boolean; children?: ReactNode }) => (
+	<Button type="submit" className="self-start" isDisabled={busy}>
+		{busy && <Spinner aria-hidden data-icon="inline-start" />}
+		{children ?? say().save}
+	</Button>
+);
 
 /** Asks once more before something is gone for good. */
 export function RemoveButton({ disabled, onRemove }: { disabled: boolean; onRemove: () => void }) {
 	const [asked, setAsked] = useState(false);
 	if (!asked)
 		return (
-			<Button size="sm" variant="ghost" disabled={disabled} onClick={() => setAsked(true)}>
+			<Button size="sm" variant="ghost" isDisabled={disabled} onPress={() => setAsked(true)}>
 				{say().remove}
 			</Button>
 		);
 	return (
 		<>
-			<Button size="sm" variant="destructive" disabled={disabled} onClick={onRemove}>
+			<Button size="sm" variant="destructive" isDisabled={disabled} onPress={onRemove}>
 				{say().removeForGood}
 			</Button>
-			<Button size="sm" variant="ghost" autoFocus onClick={() => setAsked(false)}>
+			<Button size="sm" variant="ghost" autoFocus onPress={() => setAsked(false)}>
 				{say().cancel}
 			</Button>
 		</>

@@ -1,17 +1,17 @@
 import { ChevronDownIcon, ExternalLinkIcon, PlusIcon, XIcon } from "lucide-react";
 import { type FormEvent, useState } from "react";
-import { Choices, Field, RemoveButton, Section, useSave } from "@/components/form";
+import { BarePick, Choices, Field, Pick, RemoveButton, Section, useSave } from "@/components/form";
 import { Markdown } from "@/components/markdown";
 import { Page, Problem, Quiet } from "@/components/page";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Switch } from "@/components/ui/switch";
 import { say } from "@/i18n/say";
 import { type AccountInfo, type PluginField, type PluginInfo, useAccounts, usePlugins } from "@/lib/data";
 import { fullTime } from "@/lib/text";
+import { cn } from "@/lib/utils";
 
 type Values = Record<string, string | string[]>;
 type Tool = AccountInfo["tools"][number];
@@ -52,36 +52,34 @@ function PluginFields({
 					onChange={(chosen) => set(f.key, chosen)}
 				/>
 			);
+		const label = f.optional ? `${f.label} (${words.optional})` : f.label;
+		if (f.type === "choice")
+			return (
+				<Pick
+					key={f.key}
+					label={label}
+					hint={f.help ?? undefined}
+					value={String(value)}
+					all={f.options}
+					onChange={(chosen) => set(f.key, chosen)}
+				/>
+			);
 		const kept = stored.includes(f.key);
 		return (
-			<Field
-				key={f.key}
-				label={f.optional ? `${f.label} (${words.optional})` : f.label}
-				{...(f.help ? { hint: f.help } : {})}
-			>
-				{(id) =>
-					f.type === "choice" ? (
-						<NativeSelect id={id} value={String(value)} onChange={(e) => set(f.key, e.target.value)}>
-							{f.options.map((o) => (
-								<NativeSelectOption key={o.value} value={o.value}>
-									{o.label}
-								</NativeSelectOption>
-							))}
-						</NativeSelect>
-					) : (
-						<Input
-							id={id}
-							type={f.type === "secret" ? "password" : f.type === "url" ? "url" : "text"}
-							inputMode={f.type === "number" ? "numeric" : undefined}
-							autoComplete={f.type === "secret" ? "new-password" : "off"}
-							spellCheck={false}
-							required={!f.optional && !kept}
-							placeholder={kept ? words.stored : undefined}
-							value={String(value)}
-							onChange={(e) => set(f.key, e.target.value)}
-						/>
-					)
-				}
+			<Field key={f.key} label={label} hint={f.help ?? undefined}>
+				{(id) => (
+					<Input
+						id={id}
+						type={f.type === "secret" ? "password" : f.type === "url" ? "url" : "text"}
+						inputMode={f.type === "number" ? "numeric" : undefined}
+						autoComplete={f.type === "secret" ? "new-password" : "off"}
+						spellCheck={false}
+						required={!f.optional && !kept}
+						placeholder={kept ? words.stored : undefined}
+						value={String(value)}
+						onChange={(e) => set(f.key, e.target.value)}
+					/>
+				)}
 			</Field>
 		);
 	});
@@ -125,7 +123,7 @@ function AppForm({ plugin, onDone }: { plugin: PluginInfo; onDone?: () => void }
 					/>
 				)}
 			</Field>
-			<Button type="submit" className="self-start" disabled={busy}>
+			<Button type="submit" className="self-start" isDisabled={busy}>
 				{say().save}
 			</Button>
 		</form>
@@ -165,7 +163,7 @@ function NewAccount({
 					<h3 className="font-medium">{plugin.title}</h3>
 					<p className="text-muted-foreground">{plugin.about}</p>
 				</div>
-				<Button size="icon-sm" variant="ghost" aria-label={say().cancel} onClick={onClose}>
+				<Button size="icon-sm" variant="ghost" aria-label={say().cancel} onPress={onClose}>
 					<XIcon />
 				</Button>
 			</div>
@@ -195,7 +193,7 @@ function NewAccount({
 					<Field label={words.title} hint={words.titleHint}>
 						{(id) => <Input id={id} maxLength={60} value={title} onChange={(e) => setTitle(e.target.value)} />}
 					</Field>
-					<Button type="submit" className="self-start" disabled={busy}>
+					<Button type="submit" className="self-start" isDisabled={busy}>
 						{words.connect}
 					</Button>
 				</form>
@@ -227,8 +225,8 @@ function SignIn({ account }: { account: AccountInfo }) {
 					className="self-start"
 					size="sm"
 					variant={needed ? "default" : "outline"}
-					disabled={busy}
-					onClick={begin}
+					isDisabled={busy}
+					onPress={begin}
 				>
 					{needed ? words.signIn : words.signInAgain}
 				</Button>
@@ -239,13 +237,9 @@ function SignIn({ account }: { account: AccountInfo }) {
 						{open.hint && `${words.signInAs(open.hint)} `}
 						{words.signInWait}
 					</p>
-					<Button
-						className="self-start"
-						nativeButton={false}
-						render={<a href={open.url} target="_blank" rel="noreferrer" />}
-					>
+					<a className={cn(buttonVariants(), "self-start")} href={open.url} target="_blank" rel="noreferrer">
 						{words.openSignIn} <ExternalLinkIcon />
-					</Button>
+					</a>
 					<form onSubmit={finish} className="flex flex-col gap-2">
 						<p className="text-xs text-muted-foreground">{words.elsewhere}</p>
 						<div className="flex gap-2">
@@ -256,7 +250,7 @@ function SignIn({ account }: { account: AccountInfo }) {
 								value={address}
 								onChange={(e) => setAddress(e.target.value)}
 							/>
-							<Button type="submit" variant="outline" disabled={busy || !address.trim()}>
+							<Button type="submit" variant="outline" isDisabled={busy || !address.trim()}>
 								{words.finish}
 							</Button>
 						</div>
@@ -287,8 +281,8 @@ function Skipped({ account, names }: { account: string; names: string[] }) {
 								size="icon-sm"
 								variant="ghost"
 								aria-label={words.readAgain(n)}
-								disabled={busy}
-								onClick={() => save(path, { name: n, on: false })}
+								isDisabled={busy}
+								onPress={() => save(path, { name: n, on: false })}
 							>
 								<XIcon />
 							</Button>
@@ -304,13 +298,16 @@ function Skipped({ account, names }: { account: string; names: string[] }) {
 					maxLength={100}
 					onChange={(e) => setName(e.target.value)}
 				/>
-				<Button type="submit" variant="outline" disabled={busy || !name.trim()}>
+				<Button type="submit" variant="outline" isDisabled={busy || !name.trim()}>
 					{say().add}
 				</Button>
 			</form>
 		</Section>
 	);
 }
+
+/** Stands for no choice of its own. */
+const USUAL = "usual";
 
 function Tools({ account, tools }: { account: string; tools: Tool[] }) {
 	const { save, busy } = useSave();
@@ -326,18 +323,18 @@ function Tools({ account, tools }: { account: string; tools: Tool[] }) {
 					{tools.map((t) => (
 						<li key={t.name} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
 							<span className="outside min-w-0 flex-1 basis-40 break-words">{t.title}</span>
-							<NativeSelect
-								size="sm"
-								aria-label={t.title}
+							<BarePick
+								label={t.title}
 								disabled={busy}
-								value={t.choice ?? ""}
-								onChange={(e) => save(`/accounts/${account}`, { tools: { [t.name]: e.target.value || null } })}
-							>
-								<NativeSelectOption value="">{usual(t)}</NativeSelectOption>
-								<NativeSelectOption value="ask">{words.choices.ask}</NativeSelectOption>
-								{t.free && <NativeSelectOption value="read">{words.choices.read}</NativeSelectOption>}
-								<NativeSelectOption value="off">{words.choices.off}</NativeSelectOption>
-							</NativeSelect>
+								value={t.choice ?? USUAL}
+								all={[
+									{ value: USUAL, label: usual(t) },
+									{ value: "ask", label: words.choices.ask },
+									...(t.free ? [{ value: "read", label: words.choices.read }] : []),
+									{ value: "off", label: words.choices.off },
+								]}
+								onChange={(to) => save(`/accounts/${account}`, { tools: { [t.name]: to === USUAL ? null : to } })}
+							/>
 						</li>
 					))}
 				</ul>
@@ -362,10 +359,10 @@ function EditAccount({ account, plugin, onClose }: { account: AccountInfo; plugi
 			</Field>
 			<PluginFields fields={plugin.fields} values={values} stored={account.secrets} onChange={setValues} />
 			<div className="flex gap-2">
-				<Button type="submit" disabled={busy}>
+				<Button type="submit" isDisabled={busy}>
 					{say().save}
 				</Button>
-				<Button type="button" variant="ghost" onClick={onClose}>
+				<Button type="button" variant="ghost" onPress={onClose}>
 					{say().cancel}
 				</Button>
 			</div>
@@ -387,9 +384,9 @@ function Opened({ account, plugin }: { account: AccountInfo; plugin: PluginInfo 
 				<span className="flex-1">{words.use}</span>
 				<Switch
 					aria-label={words.use}
-					checked={account.enabled}
-					disabled={busy}
-					onCheckedChange={(enabled) => save(path, { enabled })}
+					isSelected={account.enabled}
+					isDisabled={busy}
+					onChange={(enabled) => save(path, { enabled })}
 				/>
 			</div>
 			{account.following !== null && (
@@ -402,9 +399,9 @@ function Opened({ account, plugin }: { account: AccountInfo; plugin: PluginInfo 
 					</span>
 					<Switch
 						aria-label={words.follow}
-						checked={account.following}
-						disabled={busy}
-						onCheckedChange={(on) => save(`${path}/following`, { on })}
+						isSelected={account.following}
+						isDisabled={busy}
+						onChange={(on) => save(`${path}/following`, { on })}
 					/>
 				</div>
 			)}
@@ -422,12 +419,12 @@ function Opened({ account, plugin }: { account: AccountInfo; plugin: PluginInfo 
 			{editing === "app" && plugin?.app && <AppForm plugin={plugin} onDone={() => setEditing(undefined)} />}
 			<div className="flex flex-wrap gap-2">
 				{plugin && (
-					<Button size="sm" variant="outline" onClick={() => setEditing("account")}>
+					<Button size="sm" variant="outline" onPress={() => setEditing("account")}>
 						{say().edit}
 					</Button>
 				)}
 				{plugin?.app && editing !== "app" && (
-					<Button size="sm" variant="ghost" onClick={() => setEditing("app")}>
+					<Button size="sm" variant="ghost" onPress={() => setEditing("app")}>
 						{words.appChange}
 					</Button>
 				)}

@@ -32,16 +32,16 @@ function Draft({ draft }: { draft: DraftInfo }) {
 			<div className="flex gap-2">
 				<Button
 					size="sm"
-					disabled={busy || !text.trim()}
-					onClick={() => send.mutate({ id: draft.id, text }, { onSuccess: tell, onError: lost })}
+					isDisabled={busy || !text.trim()}
+					onPress={() => send.mutate({ id: draft.id, text }, { onSuccess: tell, onError: lost })}
 				>
 					{words.send}
 				</Button>
 				<Button
 					size="sm"
 					variant="ghost"
-					disabled={busy}
-					onClick={() => press.mutate(`draft:drop:${draft.id}`, { onSuccess: tell, onError: failed })}
+					isDisabled={busy}
+					onPress={() => press.mutate(`draft:drop:${draft.id}`, { onSuccess: tell, onError: failed })}
 				>
 					{words.dontSend}
 				</Button>
@@ -132,8 +132,8 @@ export function RequestCard({
 						size="sm"
 						variant="outline"
 						className="max-w-full"
-						disabled={press.isPending}
-						onClick={() => run(b.data)}
+						isDisabled={press.isPending}
+						onPress={() => run(b.data)}
 					>
 						<span className="truncate">
 							{/* The label is word for word what goes on the pull request. */}
@@ -141,11 +141,11 @@ export function RequestCard({
 						</span>
 					</Button>
 				))}
-				<Button size="sm" variant="ghost" disabled={press.isPending} onClick={() => setMoving(!moving)}>
+				<Button size="sm" variant="ghost" isDisabled={press.isPending} onPress={() => setMoving(!moving)}>
 					{moving ? words.back : words.move}
 				</Button>
 				{!moving && (
-					<Button size="sm" variant="ghost" className="ms-auto" onClick={onAsk}>
+					<Button size="sm" variant="ghost" className="ms-auto" onPress={onAsk}>
 						<MessageSquareIcon /> {words.ask}
 					</Button>
 				)}

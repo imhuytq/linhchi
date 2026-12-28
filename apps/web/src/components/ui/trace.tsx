@@ -1,10 +1,15 @@
+"use client"
+
 import * as React from "react"
 import { cn } from "cn"
+import {
+  Button as ButtonPrimitive,
+  type ButtonProps,
+} from "react-aria-components"
 
 import {
   Collapsible,
   CollapsibleContent,
-  CollapsibleTrigger,
 } from "@/components/ui/collapsible"
 import { ChevronRightIcon } from "lucide-react"
 
@@ -84,16 +89,18 @@ function TraceDescription({
 function TraceCollapsible({
   className,
   ...props
-}: Omit<React.ComponentProps<typeof Collapsible>, "open"> &
+}: Omit<React.ComponentProps<typeof Collapsible>, "isExpanded" | "className"> &
   (
-    | { open?: undefined }
+    | { isExpanded?: undefined }
     | {
-        open: boolean
-        onOpenChange: NonNullable<
-          React.ComponentProps<typeof Collapsible>["onOpenChange"]
+        isExpanded: boolean
+        onExpandedChange: NonNullable<
+          React.ComponentProps<typeof Collapsible>["onExpandedChange"]
         >
       }
-  )) {
+  ) & {
+    className?: string
+  }) {
   return (
     <Collapsible
       data-slot="trace-collapsible"
@@ -107,22 +114,26 @@ function TraceCollapsibleTrigger({
   className,
   children,
   ...props
-}: React.ComponentProps<typeof CollapsibleTrigger>) {
+}: Omit<ButtonProps, "className" | "children" | "slot"> & {
+  className?: string
+  children?: React.ReactNode
+}) {
   return (
-    <CollapsibleTrigger
+    <ButtonPrimitive
+      slot="trigger"
+      {...props}
       data-slot="trace-collapsible-trigger"
       className={cn(
         "group/trace-collapsible-trigger flex w-fit max-w-full min-w-0 cursor-pointer items-center gap-1 rounded-md text-left text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 has-[[data-status=error]]:text-destructive",
         className
       )}
-      {...props}
     >
       {children}
       <TraceIcon className="transition-transform group-aria-expanded/trace-collapsible-trigger:rotate-90">
         <ChevronRightIcon
         />
       </TraceIcon>
-    </CollapsibleTrigger>
+    </ButtonPrimitive>
   )
 }
 
@@ -130,11 +141,17 @@ function TraceCollapsibleContent({
   className,
   children,
   ...props
-}: React.ComponentProps<typeof CollapsibleContent>) {
+}: Omit<
+  React.ComponentProps<typeof CollapsibleContent>,
+  "className" | "children"
+> & {
+  className?: string
+  children?: React.ReactNode
+}) {
   return (
     <CollapsibleContent
       data-slot="trace-collapsible-content"
-      className="h-(--collapsible-panel-height) min-w-0 overflow-hidden transition-[height] duration-200 data-ending-style:h-0 data-starting-style:h-0"
+      className="h-(--disclosure-panel-height) min-w-0 overflow-clip transition-[height] duration-200"
       {...props}
     >
       <div

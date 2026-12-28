@@ -61,4 +61,6 @@ In Telegram: `/new` starts over, `/stop` stops the work, `/close` closes the cha
 
 The tables are in `apps/server/src/schema.ts` ([Drizzle](https://orm.drizzle.team)). After a change there, `npm run db:generate -- --name=what-changed` writes the migration, and the app runs it when it starts.
 
+To work on the web interface, keep `npm start` running, run `npm run dev` in another tab and open http://127.0.0.1:8788. Changes in `apps/web` show at once, with the data of the running server.
+
 `npm test`, `npm run typecheck` and `npm run lint` check the code. The tests use temporary files and a fake model, Telegram and services.

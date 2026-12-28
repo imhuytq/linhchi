@@ -1,11 +1,10 @@
 import { type FormEvent, useDeferredValue, useState } from "react";
 import { Link } from "react-router";
 import { toast } from "sonner";
-import { Field, RemoveButton, Section, useSave } from "@/components/form";
+import { Field, Pick, RemoveButton, Section, useSave } from "@/components/form";
 import { Page, Problem, Quiet } from "@/components/page";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { NativeSelect, NativeSelectOptGroup, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { say } from "@/i18n/say";
 import { type MemoryInfo, useHeard, useMemory, usePress } from "@/lib/data";
@@ -36,25 +35,21 @@ function NoteForm({ note, memory, onClose }: { note?: Note; memory: MemoryInfo; 
 	};
 	return (
 		<form onSubmit={submit} className="flex flex-col gap-3 rounded-xl border bg-card p-4">
-			<Field label={words.kind}>
-				{(id) => (
-					<NativeSelect id={id} value={label} onChange={(e) => setLabel(e.target.value)}>
-						{/* Written in another language. */}
-						{old && ![...memory.labels.personal, ...memory.labels.work].includes(old.label) && (
-							<NativeSelectOption value={old.label}>{old.label}</NativeSelectOption>
-						)}
-						{(["personal", "work"] as const).map((group) => (
-							<NativeSelectOptGroup key={group} label={group === "personal" ? words.personal : words.work}>
-								{memory.labels[group].map((l) => (
-									<NativeSelectOption key={l} value={l}>
-										{l}
-									</NativeSelectOption>
-								))}
-							</NativeSelectOptGroup>
-						))}
-					</NativeSelect>
-				)}
-			</Field>
+			<Pick
+				label={words.kind}
+				value={label}
+				all={[
+					// Written in another language.
+					...(old && ![...memory.labels.personal, ...memory.labels.work].includes(old.label)
+						? [{ value: old.label, label: old.label }]
+						: []),
+					...(["personal", "work"] as const).map((group) => ({
+						label: words[group],
+						options: memory.labels[group].map((l) => ({ value: l, label: l })),
+					})),
+				]}
+				onChange={setLabel}
+			/>
 			<Field label={words.text} hint={left < 0 ? words.tooLong(-left) : words.hint}>
 				{(id) => <Textarea id={id} value={text} aria-invalid={left < 0} onChange={(e) => setText(e.target.value)} />}
 			</Field>
@@ -64,10 +59,10 @@ function NoteForm({ note, memory, onClose }: { note?: Note; memory: MemoryInfo; 
 				)}
 			</Field>
 			<div className="flex gap-2">
-				<Button type="submit" disabled={busy || !text.trim() || left < 0 || detailLeft < 0}>
+				<Button type="submit" isDisabled={busy || !text.trim() || left < 0 || detailLeft < 0}>
 					{say().save}
 				</Button>
-				<Button type="button" variant="ghost" onClick={onClose}>
+				<Button type="button" variant="ghost" onPress={onClose}>
 					{say().cancel}
 				</Button>
 			</div>
@@ -93,10 +88,10 @@ function HabitForm({ habit, onClose }: { habit?: Habit; onClose: () => void }) {
 				{(id) => <Textarea id={id} value={rule} maxLength={300} onChange={(e) => setRule(e.target.value)} />}
 			</Field>
 			<div className="flex gap-2">
-				<Button type="submit" disabled={busy || !rule.trim()}>
+				<Button type="submit" isDisabled={busy || !rule.trim()}>
 					{say().save}
 				</Button>
-				<Button type="button" variant="ghost" onClick={onClose}>
+				<Button type="button" variant="ghost" onPress={onClose}>
 					{say().cancel}
 				</Button>
 			</div>
@@ -115,10 +110,10 @@ function Proposal({ habit }: { habit: Habit }) {
 		<article className="flex flex-col gap-2 rounded-xl border bg-card p-4">
 			<p className="outside">{habit.subject ? `${habit.subject}: ${habit.rule}` : habit.rule}</p>
 			<div className="flex gap-2">
-				<Button size="sm" disabled={press.isPending} onClick={() => answer(true)}>
+				<Button size="sm" isDisabled={press.isPending} onPress={() => answer(true)}>
 					{say().memory.yes}
 				</Button>
-				<Button size="sm" variant="outline" disabled={press.isPending} onClick={() => answer(false)}>
+				<Button size="sm" variant="outline" isDisabled={press.isPending} onPress={() => answer(false)}>
 					{say().memory.no}
 				</Button>
 			</div>
@@ -224,7 +219,7 @@ export function MemoryPage() {
 					{editing === "note" ? (
 						<NoteForm memory={data} onClose={close} />
 					) : (
-						<Button variant="outline" className="self-start" onClick={() => setEditing("note")}>
+						<Button variant="outline" className="self-start" onPress={() => setEditing("note")}>
 							{words.addNote}
 						</Button>
 					)}
@@ -244,7 +239,7 @@ export function MemoryPage() {
 											<li key={n.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 py-2">
 												<NoteText note={n} />
 												<span className="text-xs text-muted-foreground">{when(n.at)}</span>
-												<Button size="sm" variant="ghost" onClick={() => setEditing(`note ${n.id}`)}>
+												<Button size="sm" variant="ghost" onPress={() => setEditing(`note ${n.id}`)}>
 													{say().edit}
 												</Button>
 												<RemoveButton
@@ -264,7 +259,7 @@ export function MemoryPage() {
 					{editing === "habit" ? (
 						<HabitForm onClose={close} />
 					) : (
-						<Button variant="outline" className="self-start" onClick={() => setEditing("habit")}>
+						<Button variant="outline" className="self-start" onPress={() => setEditing("habit")}>
 							{words.addHabit}
 						</Button>
 					)}
@@ -282,14 +277,14 @@ export function MemoryPage() {
 											{h.subject && <span className="font-medium">{h.subject}: </span>}
 											{h.rule}
 										</p>
-										<Button size="sm" variant="ghost" onClick={() => setEditing(`habit ${h.id}`)}>
+										<Button size="sm" variant="ghost" onPress={() => setEditing(`habit ${h.id}`)}>
 											{say().edit}
 										</Button>
 										<Button
 											size="sm"
 											variant="ghost"
-											disabled={busy}
-											onClick={() => save(`/habits/${h.id}/remove`, {}, undefined, words.wontDo)}
+											isDisabled={busy}
+											onPress={() => save(`/habits/${h.id}/remove`, {}, undefined, words.wontDo)}
 										>
 											{words.drop}
 										</Button>

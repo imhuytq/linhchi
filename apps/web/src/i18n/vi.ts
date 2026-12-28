@@ -17,6 +17,7 @@ export const vi = ({ assistant, self: em, owner: anh }: Names): ReturnType<typeo
 		edit: "Sửa",
 		add: "Thêm",
 		remove: "Xoá",
+		nothingFound: "Không tìm thấy.",
 		removeForGood: "Xoá hẳn",
 		gone: "Mục này không còn nữa",
 		notSaved: `Chưa lưu được, ${anh} thử lại`,
@@ -255,7 +256,7 @@ export const vi = ({ assistant, self: em, owner: anh }: Names): ReturnType<typeo
 			empty: "Chưa cài skill nào.",
 			wrong: "Chưa dùng được",
 		},
-		settings: { model: (name) => `Model: ${name}` },
+		settings: { profile: "Hồ sơ", model: (name) => `Model: ${name}` },
 		models: {
 			writer: "Model viết chữ",
 			writerNote: `Trả lời ${anh}, tóm tắt, soạn tin và làm việc với các dịch vụ.`,
@@ -342,7 +343,6 @@ export const vi = ({ assistant, self: em, owner: anh }: Names): ReturnType<typeo
 			removed: "Đã xoá cùng với khoá của nó",
 		},
 		profile: {
-			you: `${Anh} và ${assistant}`,
 			language: "Ngôn ngữ",
 			assistant: "Tên trợ lý",
 			owner: `Tên của ${anh}`,

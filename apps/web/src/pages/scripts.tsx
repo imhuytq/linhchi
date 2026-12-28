@@ -38,10 +38,10 @@ function ScriptForm({ script, code: old, onClose }: { script: ScriptInfo; code: 
 				)}
 			</Field>
 			<div className="flex gap-2">
-				<Button type="submit" disabled={busy || !about.trim() || !code.trim()}>
+				<Button type="submit" isDisabled={busy || !about.trim() || !code.trim()}>
 					{say().save}
 				</Button>
-				<Button type="button" variant="ghost" onClick={onClose}>
+				<Button type="button" variant="ghost" onPress={onClose}>
 					{say().cancel}
 				</Button>
 			</div>
@@ -64,11 +64,11 @@ function Opened({ script }: { script: ScriptInfo }) {
 				<Button
 					size="sm"
 					variant="outline"
-					onClick={() => navigate("/main", { state: { draft: say().scripts.please(script.name) } })}
+					onPress={() => navigate("/main", { state: { draft: say().scripts.please(script.name) } })}
 				>
 					{say().scripts.ask}
 				</Button>
-				<Button size="sm" variant="outline" onClick={() => setEditing(true)}>
+				<Button size="sm" variant="outline" onPress={() => setEditing(true)}>
 					{say().edit}
 				</Button>
 				<RemoveButton

@@ -1,22 +1,22 @@
 import { type FormEvent, useState } from "react";
-import { Field, Section, useSave } from "@/components/form";
-import { Button } from "@/components/ui/button";
+import { Field, Find, Pick, Save, useSave } from "@/components/form";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { FieldDescription, FieldGroup } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { say } from "@/i18n/say";
 import type { ModelOption, ModelsInfo } from "@/lib/data";
 
 type Part = "writer" | "decider";
 type Mode = ModelsInfo["mode"];
 
-const price = ({ name, id, input, output }: ModelOption, part: Part) => {
+const price = ({ input, output }: ModelOption, part: Part) => {
 	const words = say().models;
-	const label = name || id;
-	return input > 0 ? `${label} · ${part === "writer" ? words.prices(input, output) : words.price(input)}` : label;
+	return input > 0 ? (part === "writer" ? words.prices(input, output) : words.price(input)) : undefined;
 };
 
 /** Chooses the model for one part. The server tries it out before it takes it over. */
-function ModelForm({ part, info }: { part: Part; info: ModelsInfo }) {
+export function ModelForm({ part, info }: { part: Part; info: ModelsInfo }) {
 	const words = say().models;
 	const { save, busy } = useSave();
 	const options = part === "writer" ? ("writers" as const) : ("deciders" as const);
@@ -27,6 +27,7 @@ function ModelForm({ part, info }: { part: Part; info: ModelsInfo }) {
 	const [account, setAccount] = useState("");
 	const [mode, setMode] = useState<Mode>(info.mode);
 	const from = providers.find((p) => p.id === provider) ?? providers[0]!;
+	const chosenModel = from[options].find((m) => m.id === model);
 	const off = part === "decider" && mode === "off";
 	const submit = (event: FormEvent) => {
 		event.preventDefault();
@@ -34,91 +35,83 @@ function ModelForm({ part, info }: { part: Part; info: ModelsInfo }) {
 		save("/models", body, () => setKey(""), say().saved);
 	};
 	return (
-		<form onSubmit={submit} className="flex flex-col gap-4 rounded-xl border bg-card p-4">
-			<p className="text-muted-foreground">{part === "writer" ? words.writerNote : words.deciderNote}</p>
-			<div className="grid gap-4 sm:grid-cols-2">
-				{part === "decider" && (
-					<div className="sm:col-span-2">
-						<Field label={words.use} hint={words.modeHints[mode]}>
-							{(id) => (
-								<NativeSelect id={id} value={mode} onChange={(e) => setMode(e.target.value as Mode)}>
-									{(["off", "try", "on"] as const).map((m) => (
-										<NativeSelectOption key={m} value={m}>
-											{words.modes[m]}
-										</NativeSelectOption>
-									))}
-								</NativeSelect>
-							)}
-						</Field>
-					</div>
-				)}
-				{!off && (
-					<>
-						<Field label={words.provider}>
-							{(id) => (
-								<NativeSelect
-									id={id}
-									value={provider}
-									onChange={(e) => {
-										const next = providers.find((p) => p.id === e.target.value)!;
-										setChoice({ provider: next.id, model: next[options][0]!.id });
-										setKey("");
-										setAccount("");
-									}}
-								>
-									{providers.map((p) => (
-										<NativeSelectOption key={p.id} value={p.id}>
-											{p.title}
-										</NativeSelectOption>
-									))}
-								</NativeSelect>
-							)}
-						</Field>
-						<Field label={words.model}>
-							{(id) => (
-								<NativeSelect id={id} value={model} onChange={(e) => setChoice({ provider, model: e.target.value })}>
-									{from[options].map((m) => (
-										<NativeSelectOption key={m.id} value={m.id}>
-											{price(m, part)}
-										</NativeSelectOption>
-									))}
-								</NativeSelect>
-							)}
-						</Field>
-						<Field label={words.key(from.title)}>
-							{(id) => (
-								<Input
-									id={id}
-									type="password"
-									autoComplete="off"
-									value={key}
-									required={!from.hasKey}
-									placeholder={from.hasKey ? words.stored : ""}
-									onChange={(e) => setKey(e.target.value)}
+		<div className="flex flex-col gap-4">
+			<Card>
+				<CardHeader>
+					<CardDescription>{part === "writer" ? words.writerNote : words.deciderNote}</CardDescription>
+				</CardHeader>
+				<CardContent>
+					<form onSubmit={submit}>
+						<FieldGroup>
+							{part === "decider" && (
+								<Pick
+									label={words.use}
+									hint={words.modeHints[mode]}
+									value={mode}
+									all={(["off", "try", "on"] as const).map((m) => ({ value: m, label: words.modes[m] }))}
+									onChange={setMode}
 								/>
 							)}
-						</Field>
-						{from.account !== null && (
-							<Field label={words.account}>
-								{(id) => (
-									<Input
-										id={id}
-										autoComplete="off"
-										value={account || from.account || ""}
-										required
-										onChange={(e) => setAccount(e.target.value)}
+							{!off && (
+								<>
+									<Pick
+										label={words.provider}
+										value={provider}
+										all={providers.map((p) => ({ value: p.id, label: p.title }))}
+										onChange={(id) => {
+											const next = providers.find((p) => p.id === id)!;
+											setChoice({ provider: next.id, model: next[options][0]!.id });
+											setKey("");
+											setAccount("");
+										}}
 									/>
-								)}
-							</Field>
-						)}
-					</>
-				)}
-			</div>
-			{part === "decider" && !off && <p className="text-xs text-muted-foreground">{words.sent(from.title)}</p>}
-			<Button type="submit" className="self-start" disabled={busy}>
-				{busy && !off ? words.trying : say().save}
-			</Button>
-		</form>
+									<Find
+										// The list belongs to the provider.
+										key={provider}
+										label={words.model}
+										hint={chosenModel && price(chosenModel, part)}
+										value={model}
+										all={from[options].map((m) => ({ value: m.id, label: m.name || m.id }))}
+										onChange={(id) => setChoice({ provider, model: id })}
+									/>
+									<Field label={words.key(from.title)}>
+										{(id) => (
+											<Input
+												id={id}
+												type="password"
+												autoComplete="off"
+												value={key}
+												required={!from.hasKey}
+												placeholder={from.hasKey ? words.stored : ""}
+												onChange={(e) => setKey(e.target.value)}
+											/>
+										)}
+									</Field>
+									{from.account !== null && (
+										<Field label={words.account}>
+											{(id) => (
+												<Input
+													id={id}
+													autoComplete="off"
+													value={account || from.account || ""}
+													required
+													onChange={(e) => setAccount(e.target.value)}
+												/>
+											)}
+										</Field>
+									)}
+									{part === "decider" && <FieldDescription>{words.sent(from.title)}</FieldDescription>}
+								</>
+							)}
+							<Save busy={busy}>{busy && !off ? words.trying : undefined}</Save>
+						</FieldGroup>
+					</form>
+				</CardContent>
+			</Card>
+			{part === "decider" && info.decider && (info.mode !== "off" || info.compared.length > 0) && (
+				<Compared rows={info.compared} />
+			)}
+		</div>
 	);
 }
 
@@ -128,49 +121,36 @@ function Compared({ rows }: { rows: ModelsInfo["compared"] }) {
 	const skip = rows.find((r) => r.purpose === "requests" && r.question === "skip");
 	const others = rows.filter((r) => r.compared > 0 && r.question !== "skip");
 	return (
-		<div className="flex flex-col gap-2 rounded-xl border bg-card p-4">
-			<h3 className="font-medium">{words.sofar}</h3>
-			{rows.length === 0 && <p className="text-muted-foreground">{words.nothingYet}</p>}
-			{skip && <p>{words.skipped(skip.total, skip.yes, skip.compared, skip.compared - skip.right)}</p>}
+		<Card>
+			<CardHeader>
+				<CardTitle>{words.sofar}</CardTitle>
+				<CardDescription>
+					{rows.length === 0 && words.nothingYet}
+					{skip && words.skipped(skip.total, skip.yes, skip.compared, skip.compared - skip.right)}
+				</CardDescription>
+			</CardHeader>
 			{others.length > 0 && (
-				<table className="w-full">
-					<thead className="text-xs text-muted-foreground">
-						<tr>
-							<th className="py-1 text-start font-normal">{words.question}</th>
-							<th className="py-1 text-end font-normal">{words.sure}</th>
-							<th className="py-1 text-end font-normal">{words.same}</th>
-						</tr>
-					</thead>
-					<tbody className="divide-y border-y tabular-nums">
-						{others.map((r) => (
-							<tr key={`${r.purpose} ${r.question}`}>
-								<th scope="row" className="py-1.5 text-start font-normal">
-									{words.questions[r.question] ?? r.question}
-								</th>
-								<td className="py-1.5 text-end">
-									{r.compared}/{r.total}
-								</td>
-								<td className="py-1.5 text-end">{Math.round((r.right / r.compared) * 100)}%</td>
-							</tr>
-						))}
-					</tbody>
-				</table>
+				<CardContent>
+					<Table aria-label={words.sofar}>
+						<TableHeader>
+							<TableHead isRowHeader>{words.question}</TableHead>
+							<TableHead className="text-end">{words.sure}</TableHead>
+							<TableHead className="text-end">{words.same}</TableHead>
+						</TableHeader>
+						<TableBody className="tabular-nums">
+							{others.map((r) => (
+								<TableRow key={`${r.purpose} ${r.question}`} id={`${r.purpose} ${r.question}`}>
+									<TableCell className="whitespace-normal">{words.questions[r.question] ?? r.question}</TableCell>
+									<TableCell className="text-end">
+										{r.compared}/{r.total}
+									</TableCell>
+									<TableCell className="text-end">{Math.round((r.right / r.compared) * 100)}%</TableCell>
+								</TableRow>
+							))}
+						</TableBody>
+					</Table>
+				</CardContent>
 			)}
-		</div>
-	);
-}
-
-export function ModelsForm({ info }: { info: ModelsInfo }) {
-	const words = say().models;
-	return (
-		<>
-			<Section title={words.writer}>
-				<ModelForm part="writer" info={info} />
-			</Section>
-			<Section title={words.decider}>
-				<ModelForm part="decider" info={info} />
-				{info.decider && (info.mode !== "off" || info.compared.length > 0) && <Compared rows={info.compared} />}
-			</Section>
-		</>
+		</Card>
 	);
 }
