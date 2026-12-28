@@ -154,7 +154,7 @@ test("a choice counts only once it was tried, survives a restart, and never show
 	assert.ok(!JSON.stringify(info).includes(KEY));
 	assert.deepEqual(info.decider, { provider: clef.provider, model: clef.model });
 	const from = info.providers.find((p) => p.id === clef.provider)!;
-	assert.deepEqual([from.hasKey, from.details], [true, [{ id: "account", value: ACCOUNT }]]);
+	assert.deepEqual([from.hasKey, from.details], [true, [{ id: "account", value: ACCOUNT, optional: false }]]);
 	const before = calls.length;
 	await again.change({ ...clef, mode: "off" });
 	assert.deepEqual([again.mode, calls.length], ["off", before], "turning it off needs no call");
@@ -164,7 +164,7 @@ test("every service of Pi that takes a key can be chosen, with what else it need
 	const ai = await open();
 	const { providers } = await ai.info();
 	assert.ok(providers.length > 35);
-	assert.ok(providers.every((p) => p.writers.length + p.deciders.length > 0));
+	assert.ok(providers.every((p) => p.own || p.writers.length + p.deciders.length > 0));
 	// These have only a sign-in, which there is no screen for.
 	for (const id of ["openai-codex", "github-copilot"]) assert.ok(!providers.some((p) => p.id === id), id);
 
@@ -210,7 +210,7 @@ test("every service of Pi that takes a key can be chosen, with what else it need
 test("the account id of the first version is still known", async () => {
 	await base.store.setSetting("models", { mode: "on", accounts: { "cloudflare-workers-ai": ACCOUNT } });
 	const from = (await (await open()).info()).providers.find((p) => p.id === "cloudflare-workers-ai")!;
-	assert.deepEqual(from.details, [{ id: "account", value: ACCOUNT }]);
+	assert.deepEqual(from.details, [{ id: "account", value: ACCOUNT, optional: false }]);
 });
 
 test("what is too long for the model is not sent, as it might be cut off without a word", async () => {

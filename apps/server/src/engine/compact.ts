@@ -4,6 +4,7 @@ import { log } from "../log.ts";
 import { languageName } from "../persona.ts";
 import type { Store } from "../store.ts";
 import { textResult } from "../tools.ts";
+import { fit } from "./fit.ts";
 import { MAX_OUTPUT, type RunOptions } from "./run.ts";
 import { failed, messageText, speaker } from "./transcript.ts";
 
@@ -27,7 +28,7 @@ export async function compact(o: RunOptions, store: Store, threadId: string, sig
 		model: o.model,
 		maxTokens: MAX_OUTPUT,
 		reasoning: "low",
-		convertToLlm: (all) => all as Message[],
+		convertToLlm: (all) => fit(all, o.model),
 		beforeToolCall: async () => ({ block: true, terminate: true }),
 		finishTurn: async () => ({ action: "end" }),
 	};

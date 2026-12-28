@@ -25,7 +25,8 @@ const named = (providers: ModelsInfo["providers"]) => providers.map((p) => ({ va
 
 export const ModelsForm = ({ info }: { info: ModelsInfo }) => (
 	<div className="flex flex-col gap-4">
-		<ModelForm part="writer" info={info} />
+		{/* Begins anew once another was chosen, as the server may have filled in what was left empty. */}
+		<ModelForm key={`${info.writer.provider} ${info.writer.model}`} part="writer" info={info} />
 		<ModelForm part="decider" info={info} />
 	</div>
 );
@@ -35,8 +36,8 @@ function ModelForm({ part, info }: { part: Part; info: ModelsInfo }) {
 	const words = say().models;
 	const { save, busy } = useSave();
 	const options = part === "writer" ? ("writers" as const) : ("deciders" as const);
-	const providers = info.providers.filter((p) => p[options].length > 0);
-	const chosen = info[part] ?? { provider: providers[0]!.id, model: providers[0]![options][0]!.id };
+	const providers = info.providers.filter((p) => (p.own ? part === "writer" : p[options].length > 0));
+	const chosen = info[part] ?? { provider: providers[0]!.id, model: providers[0]![options][0]?.id ?? "" };
 	const [{ provider, model }, setChoice] = useState(chosen);
 	const [key, setKey] = useState("");
 	const [details, setDetails] = useState<Record<string, string>>({});
@@ -48,6 +49,21 @@ function ModelForm({ part, info }: { part: Part; info: ModelsInfo }) {
 		const body = { part, provider, model, key, details, ...(part === "decider" ? { mode } : {}) };
 		save("/models", body, () => setKey(""), say().saved);
 	};
+	const extras = from.details.map((d) => (
+		<Field key={d.id} label={words.details[d.id]} hint={words.detailHints[d.id]}>
+			{(id) => (
+				<Input
+					id={id}
+					autoComplete="off"
+					value={details[d.id] ?? d.value}
+					required={!d.optional}
+					// What the server said itself.
+					placeholder={d.id === "context" ? String(from.writers[0]?.context ?? "") : ""}
+					onChange={(e) => setDetails({ ...details, [d.id]: e.target.value })}
+				/>
+			)}
+		</Field>
+	));
 	return (
 		<Card>
 			<CardHeader>
@@ -69,51 +85,57 @@ function ModelForm({ part, info }: { part: Part; info: ModelsInfo }) {
 									hint={part === "decider" ? words.sent(from.title) : undefined}
 									value={provider}
 									all={[
-										{ label: words.keyed, options: named(providers.filter((p) => p.hasKey)) },
-										{ label: words.others, options: named(providers.filter((p) => !p.hasKey)) },
+										{ label: words.yours, options: named(providers.filter((p) => p.own)) },
+										{ label: words.keyed, options: named(providers.filter((p) => !p.own && p.hasKey)) },
+										{ label: words.others, options: named(providers.filter((p) => !p.own && !p.hasKey)) },
 									]}
 									onChange={(id) => {
 										const next = providers.find((p) => p.id === id)!;
-										setChoice({ provider: next.id, model: next[options][0]!.id });
+										setChoice({ provider: next.id, model: next[options][0]?.id ?? "" });
 										setKey("");
 										setDetails({});
 									}}
 								/>
-								<Search
-									// The list belongs to the provider.
-									key={provider}
-									label={words.model}
-									hint={words.modelHint}
-									value={model}
-									all={from[options].map((m) => ({ value: m.id, label: m.name || m.id, about: about(m, part) }))}
-									onChange={(id) => setChoice({ provider, model: id })}
-								/>
-								<Field label={words.key(from.title)}>
+								{from.own && extras}
+								{from.own ? (
+									<Field label={words.model} hint={words.ownModelHint}>
+										{(id) => (
+											<Input
+												id={id}
+												autoComplete="off"
+												value={model}
+												onChange={(e) => setChoice({ provider, model: e.target.value })}
+											/>
+										)}
+									</Field>
+								) : (
+									<Search
+										// The list belongs to the provider.
+										key={provider}
+										label={words.model}
+										hint={words.modelHint}
+										value={model}
+										all={from[options].map((m) => ({ value: m.id, label: m.name || m.id, about: about(m, part) }))}
+										onChange={(id) => setChoice({ provider, model: id })}
+									/>
+								)}
+								<Field
+									label={from.own ? words.ownKey : words.key(from.title)}
+									hint={from.own ? words.ownKeyHint : undefined}
+								>
 									{(id) => (
 										<Input
 											id={id}
 											type="password"
 											autoComplete="off"
 											value={key}
-											required={!from.hasKey}
+											required={!from.hasKey && !from.own}
 											placeholder={from.hasKey ? words.stored : ""}
 											onChange={(e) => setKey(e.target.value)}
 										/>
 									)}
 								</Field>
-								{from.details.map((d) => (
-									<Field key={d.id} label={words.details[d.id]} hint={words.detailHints[d.id]}>
-										{(id) => (
-											<Input
-												id={id}
-												autoComplete="off"
-												value={details[d.id] ?? d.value}
-												required
-												onChange={(e) => setDetails({ ...details, [d.id]: e.target.value })}
-											/>
-										)}
-									</Field>
-								))}
+								{!from.own && extras}
 							</>
 						)}
 						<Save busy={busy}>{busy && !off ? words.trying : undefined}</Save>

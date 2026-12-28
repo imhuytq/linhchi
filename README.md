@@ -15,6 +15,8 @@ You need Node 24. Clone the repository, and in its folder:
 
 In **Settings** on the web you choose the models: one that writes (from Anthropic, OpenAI, Google, OpenRouter, Azure, Amazon Bedrock and some 35 other services, each with your own key) and, if you like, a much cheaper one that only decides, such as Cloudflare Clef, OpenAI GPT-6 Luna, TypeSafe Jev or Gemini Decision. It sorts messages first, so that the other one reads fewer.
 
+A model on **your own server** works too, if the server speaks like OpenAI (vLLM, SGLang, llama.cpp, Ollama, LM Studio): choose *Your own server* and give its address, such as `https://models.example.com/v1`. It needs a context of at least 32,000 tokens, better 64,000 or more, and has to call tools. vLLM does that when it is started with `--enable-auto-tool-choice` and the `--tool-call-parser` that fits the model. Everything the assistant reads goes to that address, so use HTTPS with a key, or a private network. It sends no pictures there.
+
 Everything it remembers is in one SQLite file, `data/linhchi.db`, which it makes by itself. To keep a copy, stop the app and copy the folder `data`. Keep it on a disk of this computer, not on a network drive or in a synced folder. `LINHCHI_DATABASE` names another file.
 
 ## Everything, and channels

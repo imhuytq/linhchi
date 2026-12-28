@@ -31,6 +31,7 @@ import {
 	type ToolSource,
 } from "../tools.ts";
 import type { Approvals } from "./approvals.ts";
+import { compactAt, fit } from "./fit.ts";
 import type { Outbox, Progress } from "./outbox.ts";
 import { failed, messageText, notesIn, received } from "./transcript.ts";
 
@@ -138,7 +139,7 @@ export class Run {
 			model: this.#o.model,
 			maxTokens: MAX_OUTPUT,
 			...(this.#o.thinkingLevel === "off" ? {} : { reasoning: this.#o.thinkingLevel ?? "medium" }),
-			convertToLlm: (all) => all as Message[],
+			convertToLlm: (all) => fit(all, this.#o.model),
 			getSteeringMessages: async () =>
 				signal.aborted || origin !== "owner" ? [] : this.#take(ownersFirst(await this.#store.queued(threadId))),
 			beforeToolCall: (call) => this.#beforeToolCall(call),
@@ -305,9 +306,9 @@ export class Run {
 		}
 		if (signal.aborted || this.#gated.size > 0) return "short";
 		await this.#store.setResumes(threadId, 0);
-		const compactAt =
+		const usual =
 			origin === "owner" ? (this.#o.compactAtTokens ?? 100_000) : (this.#o.backgroundCompactAtTokens ?? BACKGROUND);
-		if (last.usage.totalTokens > compactAt) return "long";
+		if (last.usage.totalTokens > compactAt(this.#o.model, usual)) return "long";
 		return last.usage.totalTokens > (this.#o.restCompactAtTokens ?? BACKGROUND) ? "rest" : "short";
 	}
 }

@@ -13,6 +13,8 @@ Cần Node 24. Tải repo về, rồi trong thư mục đó:
 3. `npm run web` dựng giao diện web, làm lại mỗi khi `apps/web/` đổi.
 4. `npm start`, mở http://127.0.0.1:8787 rồi dán khoá (trên Mac: `pbcopy < secrets/api-token`).
 
+**Model tự host** cũng dùng được, nếu máy chủ nói theo chuẩn OpenAI (vLLM, SGLang, llama.cpp, Ollama, LM Studio): vào **Cài đặt**, chọn *Máy chủ riêng* rồi điền địa chỉ, ví dụ `https://models.example.com/v1`. Ngữ cảnh cần ít nhất 32.000 token, tốt hơn là từ 64.000, và model phải gọi được công cụ. Với vLLM, chạy kèm `--enable-auto-tool-choice` và `--tool-call-parser` đúng với model. Mọi thứ trợ lý đọc đều gửi tới địa chỉ đó, nên dùng HTTPS kèm khoá, hoặc mạng riêng. Ảnh thì không gửi.
+
 Mọi thứ trợ lý nhớ nằm trong một file SQLite, `data/linhchi.db`, app tự tạo. Muốn lưu một bản thì tắt app rồi chép cả thư mục `data`. Để file trên ổ đĩa của máy, không để ở ổ mạng hay thư mục đồng bộ như iCloud. `LINHCHI_DATABASE` đổi sang file khác.
 
 ### Nối dịch vụ
@@ -96,7 +98,7 @@ Trong `apps/web`: `src/lib/` gọi API và giữ dữ liệu, `src/components/` 
 - **Google hỏi xác nhận** khi đọc thư hoặc file của người ngoài: hiện thành thẻ, chờ 4 phút. Hết giờ, nhắn tin mới hay khởi động lại đều tính là không. Form đòi nhập thêm dữ liệu thì bị từ chối.
 - **Hội thoại** có mã riêng, topic Telegram chỉ là nơi hiển thị. Kênh (trong code gọi là `topic`) là một hội thoại có tên và mô tả.
 - **Sập giữa lúc đang ghi:** không tự làm lại, vì có thể đã ghi xong. Trợ lý báo là không rõ kết quả.
-- **Nén:** khi hội thoại vượt 100.000 token, model viết tóm tắt và giữ nguyên văn 6 tin gần nhất. Hội thoại quá 20.000 token mà im 4 phút thì cũng tự tóm tắt, kịp trước khi bộ nhớ đệm hết hạn, để tin sau không phải trả tiền cho cả đoạn dài. Bản đầy đủ vẫn ở database và vẫn cuộn xem được.
+- **Nén:** khi hội thoại vượt 100.000 token (sớm hơn với model có ngữ cảnh nhỏ), model viết tóm tắt và giữ nguyên văn 6 tin gần nhất. Hội thoại quá 20.000 token mà im 4 phút thì cũng tự tóm tắt, kịp trước khi bộ nhớ đệm hết hạn, để tin sau không phải trả tiền cho cả đoạn dài. Bản đầy đủ vẫn ở database và vẫn cuộn xem được.
 - **Log** chỉ có tên, số lượng và loại lỗi, không có nội dung tin nhắn hay token.
 
 ## Theo dõi Slack

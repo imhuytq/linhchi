@@ -350,9 +350,24 @@ export const en = {
 					gateway: "gateway ID: letters, digits, - and _",
 					resource: "name of the resource, only what comes before .openai.azure.com",
 					region: "region, such as ap-southeast-1",
+					address: "address, such as https://models.example.com/v1",
+					context: "context as a plain number of tokens, such as 65536",
 				}[id]
 			}.`,
 		failed: (provider: string, why: string) => `I tried it and ${provider} refused: ${why}`,
+		own: "Your own server",
+		unreachable: (address: string, why: string) => `${address} cannot be reached: ${why}`,
+		keyRefused: (address: string) => `${address} wants a key, or refused this one.`,
+		noList: (address: string, status: number) =>
+			`${address}/models did not answer with a list of models (${status}). The address usually ends in /v1.`,
+		which: (names: string[]) =>
+			names.length > 0 ? `Fill in one of the models it has: ${names.join(", ")}` : "This server has no models.",
+		contextNeeded: "This server does not say how much context its model has. Fill it in.",
+		contextSmall: (tokens: number, least: number) =>
+			`A context of ${tokens} tokens is too small: at least ${least} are needed, and 64000 or more are better.`,
+		contextBig: (most: number) => `The server allows a context of at most ${most} tokens.`,
+		noTools:
+			"The model answers but called no tool, which the work with your services needs. For vLLM, start it with --enable-auto-tool-choice and the --tool-call-parser that fits the model.",
 	},
 	accounts: {
 		none: "There is no such account.",

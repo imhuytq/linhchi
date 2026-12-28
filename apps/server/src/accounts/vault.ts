@@ -48,6 +48,10 @@ export class Vault {
 		return this.#write(this.#path(name), `${value}\n`);
 	}
 
+	async dropKey(name: string): Promise<void> {
+		await rm(this.#path(name), { force: true });
+	}
+
 	secret(account: string, field: string): Promise<string | undefined> {
 		return this.#read(this.#path("accounts", account, field));
 	}

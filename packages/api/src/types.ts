@@ -200,16 +200,18 @@ export interface ModelOption {
 	/** How many tokens it takes in at once. */
 	context: number;
 }
-export type ModelDetail = "account" | "gateway" | "resource" | "region";
+export type ModelDetail = "account" | "gateway" | "resource" | "region" | "address" | "context";
 /** The two models the owner chose, and what there is to choose from. */
 export interface ModelsInfo {
 	providers: {
 		id: string;
 		title: string;
+		/** A server of the owner: it says itself what it has, needs a key only if it asks for one, and has one model here. */
+		own: boolean;
 		/** The key itself is never sent. */
 		hasKey: boolean;
 		/** What the service needs besides the key. `value` is empty when it is still missing. */
-		details: { id: ModelDetail; value: string }[];
+		details: { id: ModelDetail; value: string; optional: boolean }[];
 		/** Models that write and use tools. */
 		writers: ModelOption[];
 		/** Models that only decide. */

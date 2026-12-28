@@ -346,9 +346,26 @@ export function vi(calls: { self: string; owner: string }): Messages {
 						gateway: "mã gateway (Gateway ID): chữ, số, dấu - và _",
 						resource: "tên resource, chỉ phần trước .openai.azure.com",
 						region: "vùng, ví dụ ap-southeast-1",
+						address: "địa chỉ, ví dụ https://models.example.com/v1",
+						context: "ngữ cảnh là số token viết liền, ví dụ 65536",
 					}[id]
 				}.`,
 			failed: (provider, why) => `${Em} gọi thử thì ${provider} từ chối: ${why}`,
+			own: "Máy chủ riêng",
+			unreachable: (address, why) => `Không kết nối được tới ${address}: ${why}`,
+			keyRefused: (address) => `${address} đòi khoá, hoặc không nhận khoá này.`,
+			noList: (address, status) =>
+				`${address}/models không trả về danh sách model (${status}). Địa chỉ thường kết thúc bằng /v1.`,
+			which: (names) =>
+				names.length > 0
+					? `Điền một trong các model máy chủ có: ${names.join(", ")}`
+					: "Máy chủ này chưa có model nào.",
+			contextNeeded: `Máy chủ không cho biết ngữ cảnh của model, ${anh} điền giúp ${em}.`,
+			contextSmall: (tokens, least) =>
+				`Ngữ cảnh ${tokens} token nhỏ quá: cần ít nhất ${least}, tốt hơn là từ 64000 trở lên.`,
+			contextBig: (most) => `Máy chủ chỉ cho ngữ cảnh tối đa ${most} token.`,
+			noTools:
+				"Model trả lời được nhưng không gọi công cụ, mà làm việc với các dịch vụ thì cần. Với vLLM, chạy kèm --enable-auto-tool-choice và --tool-call-parser đúng với model.",
 		},
 		accounts: {
 			none: "Không có tài khoản này.",
