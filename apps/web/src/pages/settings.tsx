@@ -2,6 +2,7 @@ import { useSearchParams } from "react-router";
 import { ModelsForm } from "@/components/models-form";
 import { Page, Problem } from "@/components/page";
 import { ProfileForm } from "@/components/profile-form";
+import { ThemeForm } from "@/components/theme-form";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { say } from "@/i18n/say";
 import { useModels, useProfile, useSettings } from "@/lib/data";
@@ -35,7 +36,10 @@ export function SettingsPage() {
 					</TabsList>
 				</div>
 				<TabsContent id="profile" {...kept}>
-					{profile.data && <ProfileForm profile={profile.data} />}
+					<div className="flex flex-col gap-4">
+						{profile.data && <ProfileForm profile={profile.data} />}
+						<ThemeForm />
+					</div>
 				</TabsContent>
 				<TabsContent id="models" {...kept}>
 					{models.data && <ModelsForm info={models.data} />}

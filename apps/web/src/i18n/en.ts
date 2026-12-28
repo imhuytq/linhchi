@@ -267,7 +267,14 @@ export const en = ({ assistant }: Names) => ({
 		empty: "No skills are installed.",
 		wrong: "Not usable",
 	},
-	settings: { profile: "Profile", models: "Models", model: (name: string) => `Model: ${name}` },
+	settings: {
+		profile: "Profile",
+		models: "Models",
+		model: (name: string) => `Model: ${name}`,
+		theme: "Appearance",
+		themeHint: "Changes at once, and only for this browser.",
+		themes: { system: "Like the device", light: "Light", dark: "Dark" },
+	},
 	models: {
 		writer: "Model that writes",
 		writerNote: "Answers you, sums up, drafts messages and does the work with your services.",

@@ -260,7 +260,14 @@ export const vi = ({ assistant, self: em, owner: anh }: Names): ReturnType<typeo
 			empty: "Chưa cài skill nào.",
 			wrong: "Chưa dùng được",
 		},
-		settings: { profile: "Hồ sơ", models: "Model", model: (name) => `Model: ${name}` },
+		settings: {
+			profile: "Hồ sơ",
+			models: "Model",
+			model: (name) => `Model: ${name}`,
+			theme: "Giao diện",
+			themeHint: "Đổi là thấy ngay, và chỉ áp dụng cho trình duyệt này.",
+			themes: { system: "Theo máy", light: "Sáng", dark: "Tối" },
+		},
 		models: {
 			writer: "Model viết chữ",
 			writerNote: `Trả lời ${anh}, tóm tắt, soạn tin và làm việc với các dịch vụ.`,
