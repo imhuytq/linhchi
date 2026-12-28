@@ -358,6 +358,9 @@ export function vi(calls: { self: string; owner: string }): Messages {
 				}.`,
 			failed: (provider, why) => `${Em} gọi thử thì ${provider} từ chối: ${why}`,
 			noProvider: "Không có nhà cung cấp này.",
+			nameNeeded: (provider) => `${Anh} đã có một tài khoản ${provider}. Đặt tên cho tài khoản này, ví dụ công ty.`,
+			nameTaken: (name) => `Ở đó đã có tài khoản tên “${name}”.`,
+			nameLong: "Tên dài tối đa 40 ký tự.",
 			testFailed: (provider, model, why) => `${Em} gọi thử ${model} của ${provider} không được: ${why}`,
 			answered: (models) =>
 				models.length > 0 ? `Dùng được: ${models.join(", ")}` : "Kết nối được, nhưng chưa có model nào.",

@@ -292,7 +292,7 @@ export const vi = ({ assistant, self: em, owner: anh }: Names): ReturnType<typeo
 		models: {
 			providers: "Nhà cung cấp",
 			providersNote:
-				"Mỗi nơi một khoá, hai model bên dưới dùng chung. Khoá nằm trên máy chủ này và không hiện lại ở đây.",
+				"Một nơi thêm được nhiều tài khoản, mỗi tài khoản một khoá. Mỗi model bên dưới tự chọn tài khoản. Khoá nằm trên máy chủ này và không hiện lại ở đây.",
 			addProvider: "Thêm nhà cung cấp",
 			providerRemoved: "Đã xoá khoá",
 			incomplete: "Còn thiếu thông tin, bấm Sửa để điền",
@@ -313,6 +313,8 @@ export const vi = ({ assistant, self: em, owner: anh }: Names): ReturnType<typeo
 			provider: "Nhà cung cấp",
 			model: "Model",
 			modelHint: "Giá tính cho 1 triệu token. Ngữ cảnh là số token model đọc được trong một lần.",
+			name: "Tên tài khoản",
+			nameHint: "Để phân biệt các tài khoản cùng một nơi, ví dụ công ty.",
 			price: (usd) => `${usd} USD`,
 			prices: (input, output) => `Vào ${input} USD · Ra ${output} USD`,
 			context: (tokens) => `Ngữ cảnh ${tokens}`,

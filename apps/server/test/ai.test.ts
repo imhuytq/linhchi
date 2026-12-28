@@ -15,6 +15,33 @@ const QUESTIONS = {
 	where: { type: "choice" as const, instructions: "Where?", criteria: { T1: "Work", none: "None" } },
 };
 
+/** What Anthropic answers with after some thinking, which it seals. */
+const thought = () => {
+	const events = [
+		{
+			type: "message_start",
+			message: {
+				id: "m1",
+				type: "message",
+				role: "assistant",
+				content: [],
+				usage: { input_tokens: 5, output_tokens: 1 },
+			},
+		},
+		{ type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "", signature: "" } },
+		{ type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "Hm." } },
+		{ type: "content_block_delta", index: 0, delta: { type: "signature_delta", signature: "c2VhbGVk" } },
+		{ type: "content_block_stop", index: 0 },
+		{ type: "content_block_start", index: 1, content_block: { type: "text", text: "" } },
+		{ type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "ok" } },
+		{ type: "content_block_stop", index: 1 },
+		{ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 9 } },
+		{ type: "message_stop" },
+	];
+	const text = events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join("");
+	return new Response(text, { headers: { "content-type": "text/event-stream" } });
+};
+
 let base: Awaited<ReturnType<typeof database>>;
 let secrets: string;
 let calls: { url: string; auth: string | null; headers: Headers; body: any }[];
@@ -30,6 +57,7 @@ beforeEach(async () => {
 		const body = JSON.parse(await request.text());
 		calls.push({ url: request.url, auth: request.headers.get("authorization"), headers: request.headers, body });
 		if (refuse) return Response.json({ success: false, errors: [{ message: `No such key ${KEY}` }] }, { status: 401 });
+		if (request.url.includes("api.anthropic.com")) return thought();
 		if (request.url.endsWith("/v1/decisions")) {
 			const answers = body.questions.map((q: any) =>
 				q.type === "choice"
@@ -287,4 +315,110 @@ test("a key that was put there by hand still needs the rest", async () => {
 	assert.deepEqual([of().hasKey, of().ready], [true, false]);
 	await ai.setAccess("cloudflare-workers-ai", { details: { account: ACCOUNT } });
 	assert.equal(of().ready, true);
+});
+
+const refusal = (work: Promise<unknown>): Promise<string> =>
+	work.then(
+		() => assert.fail("accepted"),
+		(error) => {
+			assert.ok(error instanceof BadChoice, String(error));
+			return error.message;
+		},
+	);
+
+test("one service can have several accounts, and each part works with its own", async () => {
+	const ai = await open();
+	const at = (service: string) => ai.info().providers.filter((p) => p.service.id === service);
+	await ai.add("openai", { key: "key-one" });
+	assert.deepEqual(
+		at("openai").map((p) => [p.id, p.title]),
+		[["openai", "OpenAI"]],
+		"the first needs no name",
+	);
+	assert.match(await refusal(ai.add("openai", { key: "key-two" })), /Đặt tên/);
+	assert.match(await refusal(ai.add("openai", { key: "key-two", name: "a".repeat(41) })), /40/);
+	assert.match(await refusal(ai.add("openai", { name: "công ty" })), /khoá/);
+	assert.match(await refusal(ai.add("nobody", { key: "key-two", name: "công ty" })), /Không có/);
+	await ai.add("openai", { key: "key-two", name: "công ty" });
+	assert.match(await refusal(ai.add("openai", { key: "key-three", name: "Công ty" })), /đã có tài khoản tên/);
+	const second = at("openai")[1]!;
+	assert.deepEqual([second.title, second.ready, second.usedBy], ["OpenAI (công ty)", true, []]);
+	assert.match(second.id, /^openai_[0-9a-f]{8}$/);
+	assert.deepEqual(second.deciders, at("openai")[0]!.deciders);
+
+	const luna = { part: "decider" as const, model: "gpt-6-luna", mode: "on" as const };
+	const used = async () => {
+		await ai.decide("requests", { text: "chào" }, QUESTIONS);
+		return calls.at(-1)!.auth;
+	};
+	await ai.change({ ...luna, provider: second.id });
+	assert.equal(await used(), "Bearer key-two");
+	await ai.change({ ...luna, provider: "openai" });
+	assert.equal(await used(), "Bearer key-one");
+	await ai.change({ ...luna, provider: second.id });
+	assert.deepEqual(
+		at("openai").map((p) => p.usedBy),
+		[[], ["decider"]],
+	);
+
+	// A new name costs no call; a new key is tried out with the model that works with it.
+	const before = calls.length;
+	await ai.setAccess(second.id, { name: "nhà" });
+	assert.equal(calls.length, before);
+	assert.match(await refusal(ai.setAccess(second.id, { name: "" })), /Đặt tên/);
+	refuse = true;
+	assert.match(await refusal(ai.setAccess(second.id, { key: KEY })), /OpenAI \(nhà\)/);
+	refuse = false;
+	assert.match(await refusal(ai.drop(second.id)), /OpenAI \(nhà\) đang được dùng/);
+
+	const again = await open();
+	assert.equal(again.mode, "on");
+	assert.deepEqual(again.info().decider, { provider: second.id, model: luna.model });
+	await again.decide("requests", { text: "chào" }, QUESTIONS);
+	assert.equal(calls.at(-1)!.auth, "Bearer key-two");
+	await again.change({ ...luna, provider: "openai" });
+	await again.drop(second.id);
+	assert.deepEqual(readdirSync(secrets), ["openai-api-key"]);
+	assert.ok(!again.info().providers.some((p) => p.id === second.id));
+});
+
+test("what else a service needs is kept for each account, not taken from another", async () => {
+	const ai = await open();
+	const workers = "cloudflare-workers-ai";
+	await ai.add(workers, { key: "key-one", details: { account: ACCOUNT } });
+	assert.match(await refusal(ai.add(workers, { key: "key-two", name: "nhà" })), /Account ID/);
+	const other = "f".repeat(32);
+	await ai.add(workers, { key: "key-two", name: "nhà", details: { account: other } });
+	const [first, second] = ai.info().providers.filter((p) => p.service.id === workers);
+	assert.deepEqual([first!.details[0]!.value, second!.details[0]!.value], [ACCOUNT, other]);
+	await ai.change({ part: "decider", provider: second!.id, model: "@cf/cloudflare/clef-2", mode: "on" });
+	const { url, auth } = calls.at(-1)!;
+	assert.ok(url.includes(`/accounts/${other}/`), url);
+	assert.equal(auth, "Bearer key-two");
+});
+
+test("sealed thinking goes back only to the account that thought it", async () => {
+	const ai = await open();
+	const model = "claude-sonnet-5-6";
+	await ai.add("anthropic", { key: "key-one" });
+	await ai.add("anthropic", { key: "key-two", name: "công ty" });
+	const second = ai.info().providers.find((p) => p.name)!.id;
+	const history: any[] = [];
+	/** Asks once more in the same conversation, and tells whose key was used and how much thinking was sent. */
+	const ask = async () => {
+		history.push({ role: "user", content: "chào", timestamp: 1 });
+		const answer = await (await ai.stream(ai.writer, { messages: [...history] } as never, {})).result();
+		assert.equal(answer.stopReason, "stop", answer.errorMessage);
+		history.push(JSON.parse(JSON.stringify(answer)));
+		const { headers, body } = calls.at(-1)!;
+		const sent = body.messages.flatMap((m: any) => (Array.isArray(m.content) ? m.content : []));
+		return [headers.get("x-api-key"), sent.filter((b: any) => b.type === "thinking").length];
+	};
+	assert.deepEqual(await ask(), ["key-one", 0]);
+	assert.deepEqual(await ask(), ["key-one", 1]);
+	await ai.change({ part: "writer", provider: second, model });
+	assert.deepEqual(await ask(), ["key-two", 0], "what the first one thought is left out");
+	assert.deepEqual(await ask(), ["key-two", 1]);
+	await ai.change({ part: "writer", provider: "anthropic", model });
+	assert.deepEqual(await ask(), ["key-one", 2]);
 });

@@ -1,5 +1,7 @@
+import { randomBytes } from "node:crypto";
 import {
 	type Api,
+	type AssistantMessage,
 	type ClassifierApi,
 	type ClassifierModel,
 	createModels,
@@ -38,16 +40,24 @@ const NEEDS: Record<string, ModelDetail[]> = {
 	"amazon-bedrock": ["region"],
 	[OWN]: ["address", "context"],
 };
-const needs = (provider: string) => NEEDS[provider] ?? [];
-/** The file in secrets/ that holds the key. */
-const secretOf = (provider: string) =>
-	provider === "cloudflare-workers-ai" ? "cloudflare-api-token" : `${provider}-api-key`;
+const needs = (service: string) => NEEDS[service] ?? [];
+/** The file in secrets/ that holds the key of an account. */
+const secretOf = (account: string) =>
+	account === "cloudflare-workers-ai" ? "cloudflare-api-token" : `${account}-api-key`;
 
 /** Who the models are from, which ones each has and what they cost is for Pi to know. Copilot has no keys, only a sign-in. */
 const allProviders = (): Provider[] => builtinProviders().filter((p) => p.auth.apiKey && p.id !== "github-copilot");
-const titleOf = (provider: Provider) => (provider.id === OWN ? say().models.own : provider.name);
+const serviceName = (service: Provider) => (service.id === OWN ? say().models.own : service.name);
 
+/** An account at a service that has models. The first one of each service has the id of the service itself. */
+interface Account {
+	/** As Pi calls it. */
+	service: string;
+	/** Given by the owner, to tell the accounts of one service apart. */
+	name: string;
+}
 interface Choice {
+	/** The id of an account. */
 	provider: string;
 	model: string;
 }
@@ -57,14 +67,18 @@ interface Chosen {
 	writer?: Choice;
 	decider?: Choice;
 	mode?: Mode;
-	/** By provider. */
+	/** By account, as is `details`. Left out for the first of a service while it has no name. */
+	named?: Record<string, Account>;
 	details?: Record<string, Details>;
 	/** What runs on the owner's server, as it was when it was chosen. */
 	own?: OwnModel;
 }
 const CHOSEN = "models";
 
-type Writer = Model<Api>;
+/** `account`: whose key it is used with. */
+type Writer = Model<Api> & { account?: string };
+/** An answer remembers the account it came from, unless that is the first of its service. */
+type Answer = AssistantMessage & { account?: string };
 type DecisionModel = ClassifierModel<ClassifierApi>;
 interface Access {
 	apiKey: string;
@@ -76,6 +90,7 @@ type Part = "writer" | "decider";
 export interface GivenAccess {
 	key?: string;
 	details?: Details;
+	name?: string;
 }
 export interface ModelChange extends GivenAccess {
 	part: Part;
@@ -133,17 +148,33 @@ export class Ai implements Decider {
 		// There was a trial then too, in which nothing it said counted.
 		if (chosen.mode && !isMode(chosen.mode)) chosen.mode = "off";
 		const ai = new Ai(options, chosen);
-		for (const { id } of ai.#models.getProviders()) {
+		for (const id of ai.#accounts()) {
 			const key = await options.vault.key(secretOf(id));
 			if (key) ai.#keys.set(id, key);
 		}
 		return ai;
 	}
 
+	#accounts(): string[] {
+		const services = this.#models.getProviders().map((p) => p.id);
+		const more = Object.entries(this.#chosen.named ?? {}).filter(([, { service }]) => services.includes(service));
+		return [...new Set([...services, ...more.map(([id]) => id)])];
+	}
+
+	#serviceOf(account: string): string {
+		return this.#chosen.named?.[account]?.service ?? account;
+	}
+
+	#titleOf(account: string): string {
+		const name = this.#chosen.named?.[account]?.name;
+		const service = serviceName(this.#provider(account));
+		return name ? `${service} (${name})` : service;
+	}
+
 	/** Why the assistant cannot write, for the owner; undefined when it can. */
 	problem(): string | undefined {
 		const { provider, model } = this.#writerChoice;
-		if (!this.#models.getModel(provider, model)) return say().config.model(model);
+		if (!this.#models.getModel(this.#serviceOf(provider), model)) return say().config.model(model);
 		return this.#keys.has(provider) || provider === OWN ? undefined : say().config.missing(secretOf(provider));
 	}
 
@@ -153,36 +184,50 @@ export class Ai implements Decider {
 
 	get writer(): Writer {
 		const { provider, model } = this.#writerChoice;
-		const found = this.#models.getModel(provider, model);
+		const found = this.#models.getModel(this.#serviceOf(provider), model);
 		if (!found) throw new Error(say().config.model(model));
-		return found;
+		return { ...found, account: provider };
 	}
 
 	get #decider(): DecisionModel | undefined {
 		const { decider } = this.#chosen;
-		return decider && this.#models.getModelOfType("classifier", decider.provider, decider.model);
+		return decider && this.#models.getModelOfType("classifier", this.#serviceOf(decider.provider), decider.model);
 	}
 
 	get mode(): Mode {
-		const model = this.#decider;
-		return model && this.#keys.has(model.provider) ? (this.#chosen.mode ?? "off") : "off";
+		const { decider, mode } = this.#chosen;
+		return decider && this.#decider && this.#keys.has(decider.provider) ? (mode ?? "off") : "off";
 	}
 
-	#access(provider: string): Access {
-		const apiKey = this.#keys.get(provider) ?? (provider === OWN ? NO_KEY : undefined);
+	#access(account: string): Access {
+		const apiKey = this.#keys.get(account) ?? (account === OWN ? NO_KEY : undefined);
 		if (!apiKey) throw new Error("No key for this model");
-		return { apiKey, env: environment(provider, this.#chosen.details?.[provider]) };
+		return { apiKey, env: environment(this.#serviceOf(account), this.#chosen.details?.[account]) };
 	}
 
-	readonly stream: EngineOptions["streamFn"] = (model, context, options) =>
-		this.#models.streamSimple(model, context, { ...options, ...this.#access(model.provider) });
+	readonly stream: EngineOptions["streamFn"] = (model: Writer, context, options) => {
+		const account = model.account ?? model.provider;
+		// Services may refuse the sealed thinking of another account. Pi leaves out what another provider thought.
+		const messages = context.messages.map((m) =>
+			m.role === "assistant" && m.provider === model.provider && ((m as Answer).account ?? m.provider) !== account
+				? { ...m, provider: `another ${m.provider}` }
+				: m,
+		);
+		const access = this.#access(account);
+		const answer = this.#models.streamSimple(model, { ...context, messages }, { ...options, ...access });
+		if (account !== model.provider) {
+			const result = answer.result.bind(answer);
+			answer.result = async () => Object.assign(await result(), { account });
+		}
+		return answer;
+	};
 
 	/** One call to the model that writes, without tools. */
 	ask(purpose: Purpose): Classify {
 		return (system, request, images) => {
 			const { writer } = this;
 			const spent = (answer: Parameters<Spending["add"]>[1]) => this.#o.spending.add(purpose, answer);
-			return asker(this.#models, writer, this.#access(writer.provider), spent)(system, request, images);
+			return asker(this.#models, writer, this.#access(writer.account!), spent)(system, request, images);
 		};
 	}
 
@@ -192,7 +237,7 @@ export class Ai implements Decider {
 		// Some services cut off what is too long without a word.
 		if (JSON.stringify([state, questions]).length / PER_TOKEN > model.contextWindow)
 			throw new Error("Too long to decide");
-		const result = await this.#classify(model, state, questions, this.#access(model.provider));
+		const result = await this.#classify(model, state, questions, this.#access(this.#chosen.decider!.provider));
 		if (result.usage) await this.#o.spending.add(purpose, { model: model.id, usage: result.usage });
 		if (result.stopReason !== "stop" || Object.keys(questions).some((q) => !result.answers[q]))
 			throw new Error("Decision failed");
@@ -218,28 +263,33 @@ export class Ai implements Decider {
 				context: m.contextWindow,
 			}));
 		return {
-			providers: this.#models.getProviders().map((p) => ({
-				id: p.id,
-				title: titleOf(p),
-				own: p.id === OWN,
-				hasKey: this.#keys.has(p.id),
-				ready: this.#isReady(p.id),
-				usedBy: this.#usedBy(p.id),
-				details: needs(p.id).map((id) => ({
+			providers: this.#accounts().map((id) => {
+				const service = this.#provider(id);
+				return {
 					id,
-					value: this.#chosen.details?.[p.id]?.[id] ?? "",
-					optional: DETAILS[id].optional ?? false,
-				})),
-				writers: options(this.#models.getModels(p.id)),
-				deciders: options(this.#models.getModelsOfType("classifier", p.id)),
-			})),
+					title: this.#titleOf(id),
+					service: { id: service.id, title: serviceName(service) },
+					name: this.#chosen.named?.[id]?.name ?? "",
+					own: id === OWN,
+					hasKey: this.#keys.has(id),
+					ready: this.#isReady(id),
+					usedBy: this.#usedBy(id),
+					details: needs(service.id).map((detail) => ({
+						id: detail,
+						value: this.#chosen.details?.[id]?.[detail] ?? "",
+						optional: DETAILS[detail].optional ?? false,
+					})),
+					writers: options(this.#models.getModels(service.id)),
+					deciders: options(this.#models.getModelsOfType("classifier", service.id)),
+				};
+			}),
 			writer: this.#writerChoice,
 			decider: this.#chosen.decider ?? null,
 			mode: this.mode,
 		};
 	}
 
-	/** The parts that work with a provider now. */
+	/** The parts that work with an account now. */
 	#usedBy(provider: string): Part[] {
 		return [
 			...(this.#writerChoice.provider === provider ? (["writer"] as const) : []),
@@ -250,60 +300,94 @@ export class Ai implements Decider {
 	#isReady(provider: string): boolean {
 		const has = this.#chosen.details?.[provider];
 		return (
-			(provider === OWN || this.#keys.has(provider)) && needs(provider).every((id) => has?.[id] || DETAILS[id].optional)
+			(provider === OWN || this.#keys.has(provider)) &&
+			needs(this.#serviceOf(provider)).every((id) => has?.[id] || DETAILS[id].optional)
 		);
 	}
 
-	#provider(id: string): Provider {
-		const found = this.#models.getProvider(id);
+	/** The service of an account. */
+	#provider(account: string): Provider {
+		const found = this.#models.getProvider(this.#serviceOf(account));
 		if (!found) throw new BadChoice(say().models.noProvider);
 		return found;
 	}
 
 	/** How to reach a service with what was given, and otherwise with what is stored. */
-	#accessWith(from: Provider, given: GivenAccess): { access: Access; details: Details } {
+	#accessWith(
+		account: string,
+		given: GivenAccess,
+		service = this.#serviceOf(account),
+	): { access: Access; details: Details } {
 		const words = say().models;
-		const apiKey = given.key || this.#keys.get(from.id);
-		if (!apiKey) throw new BadChoice(words.noKey(from.name));
+		const { name } = this.#models.getProvider(service)!;
+		const apiKey = given.key || this.#keys.get(account);
+		if (!apiKey) throw new BadChoice(words.noKey(name));
 		const details: Details = {};
-		for (const id of needs(from.id)) {
-			const value = given.details?.[id] || this.#chosen.details?.[from.id]?.[id];
-			if (!value || !DETAILS[id].form.test(value)) throw new BadChoice(words.badDetail(from.name, id));
+		for (const id of needs(service)) {
+			const value = given.details?.[id] || this.#chosen.details?.[account]?.[id];
+			if (!value || !DETAILS[id].form.test(value)) throw new BadChoice(words.badDetail(name, id));
 			details[id] = value;
 		}
-		return { access: { apiKey, env: environment(from.id, details) }, details };
+		return { access: { apiKey, env: environment(service, details) }, details };
 	}
 
 	/** Keeps a key that was given, and returns what else is to be saved. */
-	async #keep(provider: string, key: string | undefined, details: Details): Promise<Pick<Chosen, "details">> {
+	async #keep(account: string, key: string | undefined, details: Details): Promise<Pick<Chosen, "details">> {
 		if (key) {
-			await this.#o.vault.setKey(secretOf(provider), key);
-			this.#keys.set(provider, key);
+			await this.#o.vault.setKey(secretOf(account), key);
+			this.#keys.set(account, key);
 		}
-		return needs(provider).length > 0 ? { details: { ...this.#chosen.details, [provider]: details } } : {};
+		return Object.keys(details).length > 0 ? { details: { ...this.#chosen.details, [account]: details } } : {};
+	}
+
+	/** The names of all accounts once this one has that name. Throws BadChoice when they could not be told apart. */
+	#naming(account: string, service: string, name: string): Pick<Chosen, "named"> {
+		const words = say().models;
+		if (!name && account !== service) throw new BadChoice(words.nameNeeded(this.#models.getProvider(service)!.name));
+		if (name.length > 40) throw new BadChoice(words.nameLong);
+		const { [account]: _, ...others } = this.#chosen.named ?? {};
+		const same = (other: Account) =>
+			other.service === service && other.name.toLocaleLowerCase() === name.toLocaleLowerCase();
+		if (name && Object.values(others).some(same)) throw new BadChoice(words.nameTaken(name));
+		return { named: name ? { ...others, [account]: { service, name } } : others };
+	}
+
+	/** Adds an account at a service, with a name if it is not the first there. Throws BadChoice. */
+	async add(service: string, given: GivenAccess): Promise<void> {
+		if (!this.#models.getProvider(service)) throw new BadChoice(say().models.noProvider);
+		if (service === OWN || !this.#keys.has(service)) return this.setAccess(service, given);
+		// Not a number that counts up: the id of a deleted account must not come back, as answers still carry it.
+		const id = `${service}_${randomBytes(4).toString("hex")}`;
+		const naming = this.#naming(id, service, given.name ?? "");
+		const { details } = this.#accessWith(id, given, service);
+		await this.#save({ ...this.#chosen, ...naming, ...(await this.#keep(id, given.key, details)) });
 	}
 
 	/**
-	 * Keeps the key of a provider, and what else it needs. What works with it now is tried out first, so a wrong key never
+	 * Keeps the key of an account, and what else it needs. What works with it now is tried out first, so a wrong key never
 	 * replaces one that works; otherwise that happens when a model of it is chosen. Throws BadChoice.
 	 */
 	async setAccess(provider: string, given: GivenAccess): Promise<void> {
-		const from = this.#provider(provider);
+		const { id: service } = this.#provider(provider);
 		if (provider === OWN) return this.#setOwnAccess(given);
-		const { access, details } = this.#accessWith(from, given);
-		for (const part of this.#usedBy(provider)) {
+		const naming = given.name === undefined ? {} : this.#naming(provider, service, given.name);
+		const { access, details } = this.#accessWith(provider, given);
+		const old = this.#chosen.details?.[provider];
+		const isNew = given.key || needs(service).some((id) => details[id] !== old?.[id]);
+		for (const part of isNew ? this.#usedBy(provider) : []) {
 			const why =
 				part === "writer" ? await this.#tryWriter(this.writer, access) : await this.#tryDecider(this.#decider!, access);
-			if (why !== undefined) throw new BadChoice(say().models.failed(from.name, safely(why, access.apiKey)));
+			if (why !== undefined)
+				throw new BadChoice(say().models.failed(this.#titleOf(provider), safely(why, access.apiKey)));
 		}
-		await this.#save({ ...this.#chosen, ...(await this.#keep(provider, given.key, details)) });
+		await this.#save({ ...this.#chosen, ...naming, ...(await this.#keep(provider, given.key, details)) });
 	}
 
-	/** Calls a provider as it is stored. Returns the models that answered. Throws BadChoice. */
+	/** Calls the service of an account as it is stored. Returns the models that answered. Throws BadChoice. */
 	async test(provider: string): Promise<string[]> {
 		const words = say().models;
-		const from = this.#provider(provider);
-		const title = titleOf(from);
+		const { id: service } = this.#provider(provider);
+		const title = this.#titleOf(provider);
 		if (provider === OWN) {
 			const { own } = this.#chosen;
 			if (!own) return (await this.#reach({})).found.map((m) => m.id);
@@ -314,9 +398,9 @@ export class Ai implements Decider {
 				why === NO_CALL ? words.noTools : words.testFailed(title, own.id, safely(why, access.apiKey)),
 			);
 		}
-		const { access } = this.#accessWith(from, {});
+		const { access } = this.#accessWith(provider, {});
 		const used = this.#usedBy(provider);
-		const writers = this.#models.getModels(provider);
+		const writers = this.#models.getModels(service);
 		// Nothing works with it yet: any model shows whether the key is good, so the cheapest one.
 		const cheapest =
 			writers.filter((m) => m.cost.input > 0).sort((a, b) => a.cost.input - b.cost.input)[0] ?? writers[0];
@@ -325,7 +409,7 @@ export class Ai implements Decider {
 			? this.#decider
 			: writer
 				? undefined
-				: this.#models.getModelsOfType("classifier", provider)[0];
+				: this.#models.getModelsOfType("classifier", service)[0];
 		const tried: string[] = [];
 		for (const [model, why] of [
 			writer && ([writer, await this.#tryWriter(writer, access)] as const),
@@ -337,17 +421,19 @@ export class Ai implements Decider {
 		return tried;
 	}
 
-	/** Deletes the key of a provider, and what else was kept for it. Throws BadChoice while something works with it. */
+	/** Deletes the key of an account, and what else was kept for it. Throws BadChoice while something works with it. */
 	async drop(provider: string): Promise<void> {
-		const title = titleOf(this.#provider(provider));
+		const title = this.#titleOf(provider);
 		const [part] = this.#usedBy(provider);
 		if (part) throw new BadChoice(say().models.inUse(title, part));
 		await this.#o.vault.dropKey(secretOf(provider));
 		this.#keys.delete(provider);
 		const { [provider]: _, ...details } = this.#chosen.details ?? {};
+		const { [provider]: __, ...named } = this.#chosen.named ?? {};
 		const { decider, own, ...rest } = this.#chosen;
 		await this.#save({
 			...rest,
+			named,
 			details,
 			...(decider && decider.provider !== provider ? { decider } : {}),
 			...(own && provider !== OWN ? { own } : {}),
@@ -360,18 +446,19 @@ export class Ai implements Decider {
 		const { part, provider } = change;
 		if (part === "decider" && change.mode === "off") return this.#save({ ...this.#chosen, mode: "off" });
 		if (part === "writer" && provider === OWN) return this.#takeOwn(await this.#reach(change), change.model);
+		const { id: service } = this.#provider(provider);
 		const model =
 			part === "writer"
-				? this.#models.getModel(provider, change.model)
-				: this.#models.getModelOfType("classifier", provider, change.model);
+				? this.#models.getModel(service, change.model)
+				: this.#models.getModelOfType("classifier", service, change.model);
 		if (!model) throw new BadChoice(say().config.model(change.model));
-		const from = this.#provider(provider);
-		const { access, details } = this.#accessWith(from, change);
+		const { access, details } = this.#accessWith(provider, change);
 		const why =
 			part === "writer"
 				? await this.#tryWriter(model as Writer, access)
 				: await this.#tryDecider(model as DecisionModel, access);
-		if (why !== undefined) throw new BadChoice(say().models.failed(from.name, safely(why, access.apiKey)));
+		if (why !== undefined)
+			throw new BadChoice(say().models.failed(this.#titleOf(provider), safely(why, access.apiKey)));
 
 		const choice = { provider, model: change.model };
 		const kept = await this.#keep(provider, change.key, details);
@@ -499,8 +586,8 @@ export class Ai implements Decider {
 	}
 }
 
-const environment = (provider: string, details: Details = {}): Record<string, string> =>
-	Object.fromEntries(needs(provider).flatMap((id) => (DETAILS[id].env ? [[DETAILS[id].env, details[id] ?? ""]] : [])));
+const environment = (service: string, details: Details = {}): Record<string, string> =>
+	Object.fromEntries(needs(service).flatMap((id) => (DETAILS[id].env ? [[DETAILS[id].env, details[id] ?? ""]] : [])));
 /** What a service said, for the owner. It may repeat the key. */
 const safely = (why: string, key: string | undefined) => line(hideSecrets(key ? why.replaceAll(key, "…") : why), 300);
 /** fetch() hides why behind "fetch failed". */

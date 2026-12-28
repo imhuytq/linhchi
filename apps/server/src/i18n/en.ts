@@ -362,6 +362,9 @@ export const en = {
 			}.`,
 		failed: (provider: string, why: string) => `I tried it and ${provider} refused: ${why}`,
 		noProvider: "There is no such provider.",
+		nameNeeded: (provider: string) => `You already have an account of ${provider}. Give this one a name, such as work.`,
+		nameTaken: (name: string) => `There is already an account named “${name}” there.`,
+		nameLong: "A name has at most 40 characters.",
 		testFailed: (provider: string, model: string, why: string) =>
 			`I tried ${model} of ${provider} and it failed: ${why}`,
 		answered: (models: string[]) =>

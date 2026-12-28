@@ -1,5 +1,5 @@
 import { PlusIcon } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import { Field, RemoveButton, Rows, Save, Search, useSave } from "@/components/form";
 import { Button } from "@/components/ui/button";
@@ -11,13 +11,16 @@ import type { ModelsInfo } from "@/lib/data";
 
 type Provider = ModelsInfo["providers"][number];
 
-/** The keys, one for each provider, whatever its models are used for. A key can be replaced, but never read again. */
+/** The accounts and their keys, whatever their models are used for. A key can be replaced, but never read again. */
 export function ProvidersForm({ info }: { info: ModelsInfo }) {
 	const words = say().models;
 	const [open, setOpen] = useState<string>();
 	const close = () => setOpen(undefined);
-	const mine = info.providers.filter((p) => p.hasKey || p.ready);
-	const others = info.providers.filter((p) => !mine.includes(p));
+	const isFirst = (p: Provider) => p.id === p.service.id;
+	const mine = info.providers.filter((p) => p.hasKey || p.ready || !isFirst(p));
+	// There is only one server of the owner.
+	const services = info.providers.filter((p) => isFirst(p) && !(p.own && mine.includes(p)));
+	const taken = new Set(mine.map((p) => p.service.id));
 	return (
 		<Card>
 			<CardHeader>
@@ -29,7 +32,7 @@ export function ProvidersForm({ info }: { info: ModelsInfo }) {
 					{mine.map((p) => (
 						<li key={p.id}>
 							{open === p.id ? (
-								<Editing all={[p]} onClose={close} />
+								<Editing account={p} onClose={close} />
 							) : (
 								<ProviderItem provider={p} onEdit={() => setOpen(p.id)} />
 							)}
@@ -37,7 +40,7 @@ export function ProvidersForm({ info }: { info: ModelsInfo }) {
 					))}
 				</ul>
 				{open === "" ? (
-					<Editing all={others} onClose={close} />
+					<Adding services={services} taken={taken} onClose={close} />
 				) : (
 					<Button variant="outline" className="self-start" onPress={() => setOpen("")}>
 						<PlusIcon /> {words.addProvider}
@@ -87,34 +90,83 @@ function ProviderItem({ provider: p, onEdit }: { provider: Provider; onEdit: () 
 	);
 }
 
-/** Fills in what one of the providers needs. */
-function Editing({ all, onClose }: { all: Provider[]; onClose: () => void }) {
+const Editing = ({ account, onClose }: { account: Provider; onClose: () => void }) => (
+	<AccountForm from={account} canName={!account.own} path={`/models/providers/${account.id}`} onClose={onClose}>
+		<p className="font-medium text-sm">{account.title}</p>
+	</AccountForm>
+);
+
+/** `taken`: where the owner has an account already, so another one needs a name. */
+function Adding({ services, taken, onClose }: { services: Provider[]; taken: Set<string>; onClose: () => void }) {
+	const [id, setId] = useState((services.find((s) => !taken.has(s.id)) ?? services[0]!).id);
+	const service = services.find((s) => s.id === id)!;
+	const isTaken = taken.has(id);
+	// Nothing of the account that is there already.
+	const empty: Provider = {
+		...service,
+		name: "",
+		hasKey: false,
+		usedBy: [],
+		details: service.details.map((d) => ({ ...d, value: "" })),
+	};
+	return (
+		<AccountForm
+			// What was typed in belongs to the service.
+			key={id}
+			from={empty}
+			canName={isTaken}
+			needsName={isTaken}
+			path="/models/providers"
+			onClose={onClose}
+		>
+			<Search
+				label={say().models.provider}
+				value={id}
+				all={services.map((s) => ({ value: s.id, label: s.service.title }))}
+				onChange={setId}
+			/>
+		</AccountForm>
+	);
+}
+
+/** Fills in what an account needs. */
+function AccountForm(props: {
+	from: Provider;
+	canName: boolean;
+	needsName?: boolean;
+	path: string;
+	onClose: () => void;
+	children: ReactNode;
+}) {
+	const { from, canName, path, onClose } = props;
 	const words = say().models;
 	const { save, busy } = useSave();
-	const [id, setId] = useState(all[0]!.id);
+	const [name, setName] = useState(from.name);
 	const [key, setKey] = useState("");
 	const [details, setDetails] = useState<Record<string, string>>({});
-	const from = all.find((p) => p.id === id) ?? all[0]!;
 	const submit = (event: FormEvent) => {
 		event.preventDefault();
-		save(`/models/providers/${from.id}`, { key, details }, onClose, say().saved);
+		const body = { provider: from.service.id, key, details, ...(canName ? { name } : {}) };
+		save(path, body, onClose, say().saved);
 	};
 	return (
 		<form onSubmit={submit} className="rounded-lg border p-4">
 			<Rows>
-				{all.length > 1 ? (
-					<Search
-						label={words.provider}
-						value={from.id}
-						all={all.map((p) => ({ value: p.id, label: p.title }))}
-						onChange={(next) => {
-							setId(next);
-							setKey("");
-							setDetails({});
-						}}
-					/>
-				) : (
-					<p className="font-medium text-sm">{from.title}</p>
+				{props.children}
+				{canName && (
+					<Field label={words.name} hint={words.nameHint}>
+						{(field) => (
+							<Input
+								id={field}
+								autoComplete="off"
+								maxLength={40}
+								value={name}
+								// Only the first account of a service can do without.
+								required={props.needsName || from.id !== from.service.id}
+								onChange={(e) => setName(e.target.value)}
+							/>
+						)}
+					</Field>
 				)}
 				{from.details.map((d) => (
 					<Field key={`${from.id} ${d.id}`} label={words.details[d.id]} hint={words.detailHints[d.id]}>

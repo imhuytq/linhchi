@@ -299,7 +299,8 @@ export const en = ({ assistant }: Names) => ({
 	},
 	models: {
 		providers: "Providers",
-		providersNote: "One key each, shared by the two models below. Keys stay on this server and are never shown again.",
+		providersNote:
+			"One service can have several accounts, each with its own key. Each model below picks its account. Keys stay on this server and are never shown again.",
 		addProvider: "Add a provider",
 		providerRemoved: "Key deleted",
 		incomplete: "Something is missing: press Edit to fill it in",
@@ -320,6 +321,8 @@ export const en = ({ assistant }: Names) => ({
 		provider: "From",
 		model: "Model",
 		modelHint: "Prices are for a million tokens. Context is how many tokens the model takes in at once.",
+		name: "Name of the account",
+		nameHint: "Tells accounts of one service apart, such as work.",
 		price: (usd: number) => `${usd} USD`,
 		prices: (input: number, output: number) => `In ${input} USD · Out ${output} USD`,
 		context: (tokens: string) => `Context ${tokens}`,

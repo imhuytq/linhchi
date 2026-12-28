@@ -217,10 +217,16 @@ export interface ModelOption {
 export type ModelDetail = "account" | "gateway" | "resource" | "region" | "address" | "context";
 /** The two models the owner chose, and what there is to choose from. */
 export interface ModelsInfo {
+	/** Every account at a service, and every service that has none yet. */
 	providers: {
+		/** That of the service for its first account. */
 		id: string;
+		/** With the name, when it has one. */
 		title: string;
-		/** A server of the owner: it says itself what it has, needs a key only if it asks for one, and has one model here. */
+		service: { id: string; title: string };
+		/** Given by the owner, to tell the accounts of one service apart. */
+		name: string;
+		/** A server of the owner: it says itself what it has, needs a key only if it asks for one, and has one model here. There is only one. */
 		own: boolean;
 		/** The key itself is never sent. */
 		hasKey: boolean;

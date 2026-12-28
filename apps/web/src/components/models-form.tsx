@@ -64,7 +64,9 @@ function ModelForm({ part, info }: { part: Part; info: ModelsInfo }) {
 								{(id) => <Switch id={id} isSelected={mode === "on"} onChange={(on) => setMode(on ? "on" : "off")} />}
 							</Field>
 						)}
-						{!off && !from && <p className="text-sm">{words.noneReady(able.slice(0, 6).map((p) => p.title))}</p>}
+						{!off && !from && (
+							<p className="text-sm">{words.noneReady(able.slice(0, 6).map((p) => p.service.title))}</p>
+						)}
 						{!off && from && (
 							<>
 								<Search

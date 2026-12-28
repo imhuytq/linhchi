@@ -13,7 +13,7 @@ You need Node 24. Clone the repository, and in its folder:
 3. `npm run web` builds the web interface. Repeat it when `apps/web/` changes.
 4. `npm start`, open http://127.0.0.1:8787 and paste the key (on a Mac: `pbcopy < secrets/api-token`).
 
-In **Settings** on the web you add providers, one key each, and choose the models: one that writes (from Anthropic, OpenAI, Google, OpenRouter, Azure, Amazon Bedrock and some 35 other services, each with your own key) and, if you like, a much cheaper one that only decides, such as Cloudflare Clef, OpenAI GPT-6 Luna, TypeSafe Jev or Gemini Decision. It sorts messages first, so that the other one reads fewer.
+In **Settings** on the web you add providers, each with one or more accounts and their keys, and choose the models: one that writes (from Anthropic, OpenAI, Google, OpenRouter, Azure, Amazon Bedrock and some 35 other services, each with your own key) and, if you like, a much cheaper one that only decides, such as Cloudflare Clef, OpenAI GPT-6 Luna, TypeSafe Jev or Gemini Decision. It sorts messages first, so that the other one reads fewer.
 
 A model on **your own server** works too, if the server speaks like OpenAI (vLLM, SGLang, llama.cpp, Ollama, LM Studio): add *Your own server* as a provider and give its address, such as `https://models.example.com/v1`. It needs a context of at least 32,000 tokens, better 64,000 or more, and has to call tools. vLLM does that when it is started with `--enable-auto-tool-choice` and the `--tool-call-parser` that fits the model. Everything the assistant reads goes to that address, so use HTTPS with a key, or a private network. It sends no pictures there.
 

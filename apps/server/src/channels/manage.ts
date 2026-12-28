@@ -48,7 +48,7 @@ export interface Managed {
 	accountStore: AccountStore;
 	/** Everything that the owner did not start. */
 	pause: { since(): Date | undefined; set(on: boolean): Promise<void> };
-	ai: Pick<Ai, "info" | "change" | "setAccess" | "test" | "drop" | "writer">;
+	ai: Pick<Ai, "info" | "change" | "add" | "setAccess" | "test" | "drop" | "writer">;
 }
 
 const scheduleInfo = (s: Schedule): ScheduleInfo => ({
@@ -259,11 +259,22 @@ export function manageApi(m: Managed): Hono {
 		const choice = { part, provider: typed(provider), model: typed(model), ...access } as const;
 		return choosing(c, () => m.ai.change({ ...choice, ...(mode === undefined ? {} : { mode }) }));
 	});
-	/** The key of a provider, which both parts share, and what else it needs. */
-	api.post("/models/providers/:id", async (c) => {
-		const { key, details } = await body(c);
+	/** An account at a service: its key, which both parts can share, what else it needs, and a name. */
+	const accountIn = async (c: Context) => {
+		const { provider, key, details, name } = await body(c);
 		const access = accessIn(key, details);
-		return access ? choosing(c, () => m.ai.setAccess(c.req.param("id"), access)) : c.json({ error: "body" }, 400);
+		if (!access || (name !== undefined && !isShort(name))) return undefined;
+		return { service: typed(provider), given: { ...access, ...(name === undefined ? {} : { name: typed(name) }) } };
+	};
+	api.post("/models/providers", async (c) => {
+		const account = await accountIn(c);
+		return account ? choosing(c, () => m.ai.add(account.service, account.given)) : c.json({ error: "body" }, 400);
+	});
+	api.post("/models/providers/:id", async (c) => {
+		const account = await accountIn(c);
+		return account
+			? choosing(c, () => m.ai.setAccess(c.req.param("id"), account.given))
+			: c.json({ error: "body" }, 400);
 	});
 	api.post("/models/providers/:id/test", (c) =>
 		choosing(c, async () => ({ said: say().models.answered(await m.ai.test(c.req.param("id"))) })),

@@ -398,6 +398,7 @@ test("models: a choice is checked for its form, and what is wrong with it is sai
 			if (change.model === "bad") throw new BadChoice("Không có");
 			changes.push(change);
 		},
+		add: async (...given: object[]) => void changes.push(given),
 		setAccess: async (...given: object[]) => void changes.push(given),
 		test: async (id: string) => {
 			changes.push(`test ${id}`);
@@ -424,6 +425,10 @@ test("models: a choice is checked for its form, and what is wrong with it is sai
 		"test openai",
 		"drop openai",
 	]);
+	const second = { provider: "openai", key: "k", name: " công ty " };
+	assert.equal((await post("/models/providers", second)).status, 200);
+	assert.deepEqual(changes.splice(1), [["openai", { key: "k", details: {}, name: "công ty" }]]);
+	assert.equal((await post("/models/providers", { ...second, name: 5 })).status, 400);
 	assert.equal((await post("/models/providers/openai", { key: 5 })).status, 400);
 	for (const wrong of [
 		{ part: "x" },
