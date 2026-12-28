@@ -154,6 +154,8 @@ export interface MemoryInfo {
 		content: string;
 		/** Background and reasons; "" when there is no more to say. */
 		detail: string;
+		/** The same without passwords and other sensitive values, for places where others may look on. */
+		shown: string;
 		/** The conversation it was learned in; null when the owner wrote it down themselves. */
 		thread: string | null;
 		at: string;

@@ -1,10 +1,10 @@
 import { en } from "../i18n/en.ts";
 import { say } from "../i18n/say.ts";
 import { vi } from "../i18n/vi.ts";
-import { hideSecrets } from "../text.ts";
+import { hideKeys, hideSecrets } from "../text.ts";
 
-// These rules reduce, not eliminate, the chance of storing secrets.
 export const MAX_LEN = 175;
+export const MAX_DETAIL = 2000;
 const CATEGORIES = ["personal", "work"] as const;
 type Category = (typeof CATEGORIES)[number];
 /** Labels of every language count, so notes stay valid when the owner changes theirs. */
@@ -12,53 +12,54 @@ const LABELS = [en, vi({ self: "", owner: "" })].flatMap(({ memory }) =>
 	CATEGORIES.flatMap((category) => memory.labels[category].map((label) => ({ category, label }))),
 );
 
-const W = "[\\p{L}\\p{N}_]"; // Python's \w; JavaScript's \b and \w are ASCII only
-const word = (body: string, flags = "u") => new RegExp(`(?<!${W})(?:${body})(?!${W})`, flags);
+// What is sensitive is a value, such as a password, and never a word, such as "password": the owner's work may well be the
+// page for forgotten ones. These rules find most values, not all; the model is told to leave them out in the first place.
 
-const WORK_TERMS = word(
-	"cong ty|cong viec|du an|slack|work|deadline|team|nhom|phong ban|dong nghiep|project|company|" +
-		"nha cung cap|bao cao noi bo|hop|lich hop|trien khai|doanh nghiep|nhan vien|doi tac|khach|giam doc|" +
-		"repository|production|may chu",
-);
-/** Ordinary words at work, as in "the forgotten password page". In a private note they rather announce a secret. */
-const TECHNICAL = word(
-	`access code|passcode|api[ -]?key|apikey|signature|webhook secret|secret|password|passphrase|credential${W}*|key|` +
-		`token|auth${W}*|bearer|otp|pin|cookie|session|mat khau|mat ma|khoa|bao mat|email|source code|ma nguon|ma truy cap`,
-);
-const SENSITIVE = [
-	word(
-		"tuyet mat|han che pho bien|khong chia se|restricted|proprietary|thong tin lien he|ho so nhan su|" +
-			"bang luong|loi nhuan|bien loi nhuan|gia tri hop dong",
+const PASSWORD =
+	"mật khẩu|mat khau|mật mã|mat ma|passwords?|passwd|passphrase|passcode|mã truy cập|access code|pin|otp";
+const NAME = `(?<![\\p{L}\\p{N}])(?:${PASSWORD}|token|secret|api[ _-]?key|key|khoá|khóa)(?![\\p{L}\\p{N}])`;
+const NEAR = "[^.;]{0,40}?[\\s:=\"'“(]";
+/** Mixes letters and digits as a password does, but is no algorithm, version, issue or measure, such as SHA256 or ABC-12. */
+const MIXED =
+	"(?!(?:(?:oauth|argon|sha-?|hs|rs|es|aes-?|base|utf-?|v)\\d[\\w.-]*|\\p{L}{2,10}-\\d+|\\d{1,2}-?\\p{L}+)(?![^\\s.,:)]))" +
+	"(?=[^\\s/]*\\p{L})(?=[^\\s/]*\\d)[^\\s/]{6,}";
+const rule = (body: string) => new RegExp(body, "giu");
+/** In each, what comes before the value is the first group. */
+const VALUES = [
+	rule(`(${NAME}${NEAR})${MIXED}`),
+	// "the password is hunter", but not "the password is required here".
+	rule(`(${NAME}\\s*(?:(?:là|la|is)\\s|[:=])\\s*)[!-~]{3,}?(?=\\s*(?:nhé|nha|ạ)?\\s*(?:[,.;)\\n]|$))`),
+	// Alone on the line below.
+	rule(`(${NAME}[^\\n]*\\n\\s*)(?!https?:)[!-~]{4,}(?=[^\\S\\n]*(?:\\n|$))`),
+	// A short code, but no year and no duration.
+	rule(
+		`((?<![\\p{L}\\p{N}])(?:${PASSWORD})(?![\\p{L}\\p{N}])${NEAR})(?<![\\w/-])(?!20[2-9]\\d(?!\\d))\\d{4,8}(?![\\w/-]|\\s*(?:giây|phút|giờ|ngày|lần|ký tự|người|ms|s|sec|min|hour|day|time|char|user))`,
 	),
-	word(
-		"confidential|private|internal|salary|client|customer|nda|contract|bi mat|" +
-			"noi bo|nhay cam|tai khoan|khach hang|doi tac|thu nhap|hop dong|ngan sach|doanh thu|" +
-			"tai chinh|chi phi|don gia|gia ban|gia mua|sdt|dien thoai|dia chi|" +
-			"du lieu ca nhan|cmnd|cccd|ho chieu|so the|stk",
+	// A key without a name, though not the id in an address of a page.
+	rule("((?<![^\\s\"'“(:=]))(?=[\\w+/=-]*\\d)(?-i:(?=[\\w+/=-]*[a-z])(?=[\\w+/=-]*[A-Z]))[\\w+=-][\\w+/=-]{23,}"),
+	// Numbers of accounts, cards, phones and people.
+	rule(
+		"((?<!\\d))(?:\\d{9,}|\\d{4}(?:[ -]\\d{4}){2,}|0\\d{2,3}[ .-]\\d{3}[ .-]\\d{3,4}|\\+\\d{2}[ .-]?\\d(?:[ .-]?\\d){7,})",
 	),
-	word(
-		"account (?:number|details)|bank account|credit card|debit card|card number|social security|ssn|passport|" +
-			"phone|address|wages?|income|budget|revenue|profit|price|customers|clients",
+	// Addresses for mail.
+	rule("((?<![^\\s\"'“(:<]))[^\\s@\"'“(:<]+@[^\\s@]+\\.\\p{L}{2,}"),
+	// What somebody earns.
+	rule(
+		"((?<!\\p{L})(?:lương|luong|thu nhập|salary|wages?|income)(?!\\p{L})[^.;\\n]{0,24}?)(?<![\\p{L}\\d])[$€£]?\\d[\\d.,]*\\s*(?:triệu|tr|nghìn|k|usd|vnd|eur|đ|đồng|\\$|€|£|m)(?!\\p{L})",
 	),
-	new RegExp(`\\p{Nd}{5}|${W}{15}|_|//|${W}\\.${W}|(?:\\p{Nd}[ .-]*){9}|[A-Za-z0-9+/]{24,}`, "u"),
 ];
 
-const plain = (text: string) => text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replaceAll("đ", "d");
-
-// A name for a secret with something close behind it that looks like one: letters mixed with digits, or a short code.
-const NEAR = "(?!\\w)[^.;\\n]{0,24}?(?<!\\w)";
-const NAMED_VALUE = new RegExp(
-	`(?<!\\w)(?:mat khau|mat ma|password|passwd|passphrase|passcode|pass|token|secret|key|khoa|ma truy cap|access code)${NEAR}` +
-		"(?!oauth|argon|sha\\d|hs\\d|rs\\d|es\\d|base\\d)(?=\\w*[a-z])(?=\\w*\\d)\\w{6,}",
-);
-const CODE = new RegExp(`(?<!\\w)(?:pin|otp|passcode|mat khau|password)${NEAR}(?<![\\w/-])\\d{4,8}(?![\\w/-])`);
-/** Whether a text holds a secret itself, and not only a word for one. It finds most, not all. */
-export function holdsSecret(input: string): boolean {
-	const text = input.normalize("NFC");
-	return hideSecrets(text) !== text || NAMED_VALUE.test(plain(text)) || CODE.test(plain(text));
+/** Covers every sensitive value it finds and leaves the words around it. */
+export function hideValues(input: string): string {
+	const { hidden } = say();
+	return VALUES.reduce((text, value) => text.replace(value, `$1${hidden}`), hideKeys(input.normalize("NFC")));
 }
+export const holdsValue = (text: string): boolean => hideValues(text) !== text.normalize("NFC");
 
-/** The note's category and label; throws a reason that is safe to show. */
+/** A note that holds a sensitive value, which is only kept when the owner asks for exactly that. */
+export class SensitiveValue extends Error {}
+
+/** The note's category and label; throws a reason that is safe to show. Every conversation carries it, so it never has a value. */
 export function classify(input: string): { category: Category; label: string; content: string } {
 	const words = say().memory;
 	if (input.includes("\n") || [...input].length > MAX_LEN) throw new Error(words.tooLong(MAX_LEN));
@@ -66,42 +67,29 @@ export function classify(input: string): { category: Category; label: string; co
 	const match = LABELS.find(({ label }) => content.startsWith(`${label}: `));
 	if (!match) throw new Error(words.label(CATEGORIES.flatMap((c) => words.labels[c]).join(", ")));
 	const body = content.slice(match.label.length + 2).trim();
-	if (!/^[\p{L}\p{N}_ ,./()+–:%#&'’-]{2,175}$/u.test(body)) throw new Error(words.characters);
-	const lower = content.toLowerCase();
-	if (word("lương|luong").test(lower) || word("mật(?! (?:khẩu|mã))").test(lower)) throw new Error(words.salary);
-	let text = plain(content);
-	if (holdsSecret(content) || (match.category === "personal" && TECHNICAL.test(text))) throw new Error(words.sensitive);
-	if (match.category === "personal" && WORK_TERMS.test(text)) throw new Error(words.isWork);
-	// Technology names, versions, times and dates are fine; other dotted names, addresses and long digit runs are not.
-	text = text.replace(/\b(node|next|vue|react|express|nuxt)\.js\b/g, "$1js").replace(/(?<!\w)\.net\b/g, "dotnet");
-	if (/\d+\.\d+\.\d+\.\d+/.test(text)) throw new Error(words.address);
-	text = text
-		.replace(/\bv?\d{1,3}(?:\.\d{1,3}){1,2}\b(?!\.\d)/g, "version")
-		.replace(/\b\d{1,2}[:/]\d{1,2}(?:\/\d{2,4})?\b/g, "time");
-	if (SENSITIVE.some((pattern) => pattern.test(text))) throw new Error(words.sensitive);
+	if (body.length < 2 || /[<>\p{Cc}]/u.test(body)) throw new Error(words.characters);
+	if (holdsValue(body)) throw new SensitiveValue(words.valueInLine);
 	return { ...match, content };
 }
 
-export const MAX_DETAIL = 2000;
-/**
- * The longer part of a note is only opened when needed, and has room for ordinary words such as email or token. So only
- * what has the shape of a secret is refused. Throws a reason that is safe to show.
- */
-export function checkDetail(input: string): string {
+/** The longer part of a note. `asked`: the owner wants a sensitive value in it kept. Throws a reason that is safe to show. */
+export function checkDetail(input: string, asked = false): string {
 	const detail = input.replaceAll("\r\n", "\n").trim().normalize("NFC");
 	const words = say().memory;
 	if ([...detail].length > MAX_DETAIL) throw new Error(words.detailTooLong(MAX_DETAIL));
-	if (holdsSecret(detail)) throw new Error(words.secret);
+	if (!asked && holdsValue(detail)) throw new SensitiveValue(words.value);
 	return detail;
 }
 
-const PRIVATE = word(
-	"so tai khoan|stk|chuyen khoan|bank account|account number|the tin dung|" +
-		"credit card|cmnd|cccd|ho chieu|passport|bang luong|payroll|salary",
+const W = "[\\p{L}\\p{N}_]";
+const MONEY = new RegExp(
+	`(?<!${W})(?:lương|số tài khoản|stk|chuyển khoản|bank account|account number|thẻ tín dụng|credit card|cmnd|cccd|` +
+		`hộ chiếu|passport|payroll|salary)(?!${W})`,
+	"iu",
 );
-/** Whether something that others said may be recorded at all: no secrets, money, ways to reach people, or addresses. */
+/**
+ * Whether something that others said may be recorded at all. Nobody asked for it and anybody may have written it, so this
+ * is stricter: also nothing about money or papers, and no links.
+ */
 export const mayKeep = (text: string): boolean =>
-	!holdsSecret(text) &&
-	!word("lương").test(text.toLowerCase().normalize("NFC")) &&
-	!PRIVATE.test(plain(text)) &&
-	!/(?:\p{Nd}[ .-]*){9}|\S@\S+\.\S|:\/\/|\bwww\./u.test(text);
+	!holdsValue(text) && hideSecrets(text) === text && !MONEY.test(text.normalize("NFC")) && !/:\/\/|\bwww\./.test(text);

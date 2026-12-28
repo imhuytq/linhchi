@@ -175,7 +175,8 @@ export const en = ({ assistant }: Names) => ({
 		work: "Work",
 		text: "What to remember",
 		detail: "Details",
-		detailHint: "Reasons, background, steps. Opened only when needed. Passwords and keys are refused.",
+		detailHint:
+			"Reasons, background, steps. Opened only when needed. A password you want kept goes here, but it is stored unencrypted.",
 		remembered: "I will remember",
 		forget: "Forget",
 		learnedIn: "From a conversation",
@@ -187,7 +188,7 @@ export const en = ({ assistant }: Names) => ({
 		source: "Open the message",
 		latest: (shown: number, total: number) => `${shown} of ${total}`,
 		tooLong: (n: number) => `${count(n, "character")} too long.`,
-		hint: "One short sentence. Passwords, account numbers, salaries and contact details are refused.",
+		hint: "One short sentence. No passwords, account numbers, salaries or contact details in this line.",
 		habits: "Habits for sorting messages",
 		addHabit: "Add a habit",
 		noHabits: "There are no habits yet.",

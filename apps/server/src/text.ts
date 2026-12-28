@@ -35,12 +35,14 @@ const IN_URL = /(\w+:\/\/[^\s:/@]+:)[^\s@]+@/g;
 /** Whether a text holds something with the shape of a key. */
 export const looksSecret = (text: string) => text.search(KEYS) >= 0 || /-----BEGIN [^-]*PRIVATE KEY-----/.test(text);
 
-/** Hides what looks like a secret before a text goes to the model. Fewer leaks, not none. */
-export function hideSecrets(text: string): string {
+/** Hides what has the shape of a key, wherever it stands. */
+export function hideKeys(text: string): string {
 	const { hidden } = say();
 	return text
 		.replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*-----|$)/g, hidden)
 		.replace(KEYS, hidden)
-		.replace(NAMED, `$1${hidden}`)
 		.replace(IN_URL, `$1${hidden}@`);
 }
+
+/** Hides what looks like a secret before a text goes to the model. Fewer leaks, not none. */
+export const hideSecrets = (text: string): string => hideKeys(text).replace(NAMED, `$1${say().hidden}`);

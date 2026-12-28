@@ -100,7 +100,7 @@ function Remembered({ note }: { note: MemoryInfo["notes"][number] }) {
 				<p className="outside">
 					{words.remembered}: {note.content}
 				</p>
-				{note.detail && <p className="outside line-clamp-3 whitespace-pre-wrap">{note.detail}</p>}
+				{note.shown && <p className="outside line-clamp-3 whitespace-pre-wrap">{note.shown}</p>}
 			</div>
 			<Button
 				size="xs"

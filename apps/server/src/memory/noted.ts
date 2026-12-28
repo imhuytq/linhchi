@@ -4,6 +4,7 @@ import { errorKind, log } from "../log.ts";
 import { type Board, type BoardCard, type Channel, HomeGone } from "../plugin.ts";
 import type { Store } from "../store.ts";
 import { line } from "../text.ts";
+import { hideValues } from "./guard.ts";
 import type { Memory, NoteChange } from "./memory.ts";
 
 const key = (id: number) => `note:${id}`;
@@ -54,7 +55,7 @@ export class Noted {
 
 function textOf({ what, note }: NoteChange): string {
 	const words = say().memory;
-	const text = `🧠 ${words.noted(note.content)}${note.detail && `\n${line(note.detail, 500)}`}`;
+	const text = `🧠 ${words.noted(note.content)}${note.detail && `\n${line(hideValues(note.detail), 500)}`}`;
 	if (what === "stored") return text;
 	return `${text}\n\n${what === "replaced" ? words.replaced : words.forgotten}`;
 }

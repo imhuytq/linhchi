@@ -92,10 +92,6 @@ test("what a person reads is in their language, and labels of both stay valid", 
 	assert.doesNotMatch(all, /[ăđơưạ-ỹ]/i);
 	assert.equal(classify("Preference: doesn't like meetings before ten").category, "personal");
 	assert.equal(classify("Sở thích: Anh thích trà").category, "personal");
-	for (const bad of [
-		"Preference: phone is on the desk",
-		"Project: Atlas budget doubled",
-		"Personal: bank account at X",
-	])
+	for (const bad of ["Preference: phone +44 20 7946 0958", "Project: password is hunter2", "Personal: salary 90k"])
 		assert.throws(() => classify(bad), bad);
 });

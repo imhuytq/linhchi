@@ -9,6 +9,7 @@ import { heard, inbox, isAnswer, items, messages, notes, threads, topics } from 
 import { line, words } from "../text.ts";
 import { addDays, at, isDay, local } from "../time.ts";
 import { type CatalogTool, textResult } from "../tools.ts";
+import { hideValues } from "./guard.ts";
 
 export interface Query {
 	/** Words in any order, with or without accents; "" for everything. */
@@ -266,7 +267,7 @@ export function searchTool(search: Search, link?: (source: Source) => Promise<st
 					"Notes",
 					notes,
 					(n) =>
-						`N${n.id} | ${date(n.created_at)} | ${n.content}${n.detail && ` | more: ${line(n.detail, 300)}`}${n.replaced_at ? ` | NO LONGER TRUE since ${date(n.replaced_at)}` : ""}`,
+						`N${n.id} | ${date(n.created_at)} | ${n.content}${n.detail && ` | more: ${line(hideValues(n.detail), 300)}`}${n.replaced_at ? ` | NO LONGER TRUE since ${date(n.replaced_at)}` : ""}`,
 				),
 				...section("Said by others, not by the owner", heard, (h) =>
 					[`H${h.id}`, date(h.said_at), `${h.said_by}, ${h.place_label}`, h.content, links.get(h) ?? ""]

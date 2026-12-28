@@ -18,7 +18,7 @@ import type { Scripts } from "../box/scripts.ts";
 import type { DeskStore, Source } from "../desk/desk-store.ts";
 import { SKIPPED, skip } from "../desk/intake.ts";
 import { say } from "../i18n/say.ts";
-import { checkDetail, classify, MAX_DETAIL, MAX_LEN } from "../memory/guard.ts";
+import { checkDetail, classify, hideValues, MAX_DETAIL, MAX_LEN } from "../memory/guard.ts";
 import type { Memory } from "../memory/memory.ts";
 import type { Search } from "../memory/search.ts";
 import { inWords, type Plugin } from "../plugin.ts";
@@ -107,6 +107,7 @@ export function manageApi(m: Managed): Hono {
 				id: n.id,
 				content: n.content,
 				detail: n.detail,
+				shown: hideValues(n.detail),
 				thread: n.thread_id,
 				at: n.created_at.toISOString(),
 			})),
@@ -145,7 +146,7 @@ export function manageApi(m: Managed): Hono {
 		const checked: { content: string; detail?: string } = { content };
 		try {
 			checked.content = classify(content).content;
-			if (detail !== undefined) checked.detail = checkDetail(detail);
+			if (detail !== undefined) checked.detail = checkDetail(detail, true); // written by the owner
 		} catch (error) {
 			return refuse(c, `${(error as Error).message}.`);
 		}

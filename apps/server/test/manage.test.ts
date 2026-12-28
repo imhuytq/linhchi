@@ -171,7 +171,7 @@ test("memory: notes pass the guard, a changed one replaces the old, habits can b
 	const { get, post } = open();
 	const { memory } = open().managed;
 	const first = (await memory.add({ content: "Sở thích: Anh thích trà", detail: "Ô long", aliases: "tea, đồ uống" }))!;
-	const refused = await post("/notes", { content: "Dự án: mật khẩu là abc" });
+	const refused = await post("/notes", { content: "Dự án: mật khẩu là hoahong" });
 	assert.equal(refused.status, 422);
 	assert.match(refused.said, /mật/);
 	assert.equal((await post("/notes", { content: "Sở thích: Anh thích cà phê", replaces: first })).status, 200);
@@ -182,7 +182,8 @@ test("memory: notes pass the guard, a changed one replaces the old, habits can b
 		[["Sở thích: Anh thích cà phê", "Ô long"]],
 	);
 	const same = { content: "Sở thích: Anh thích cà phê", replaces: notes[0].id };
-	assert.equal((await post("/notes", { ...same, detail: ["xoxb", "1234567890", "abcdefghij"].join("-") })).status, 422);
+	assert.equal((await post("/notes", { ...same, detail: "Mật khẩu là hoahong" })).status, 200, "Minh wrote it");
+	assert.equal((await get("/memory")).notes[0].shown, "Mật khẩu là [đã ẩn]");
 	assert.equal((await post("/notes", { ...same, detail: "Không đường" })).status, 200);
 	assert.deepEqual(
 		(await get("/memory")).notes.map((n: any) => [n.id, n.detail]),

@@ -5,7 +5,7 @@ import { errorKind, log } from "../log.ts";
 import { heard, NOW, notes, nul } from "../schema.ts";
 import { local } from "../time.ts";
 import { type CatalogTool, callContext, textResult } from "../tools.ts";
-import { checkDetail, classify, MAX_DETAIL, MAX_LEN } from "./guard.ts";
+import { checkDetail, classify, hideValues, MAX_DETAIL, MAX_LEN, SensitiveValue } from "./guard.ts";
 
 export type Note = Pick<typeof notes.$inferSelect, "id" | "content" | "detail" | "thread_id" | "created_at">;
 const NOTE = {
@@ -146,7 +146,7 @@ export class Memory {
 					`Stores a lasting note in the owner's language. content: one line, at most ${MAX_LEN} characters, starting with a label and ": ". ` +
 					`Private matters: ${labels.personal.join(", ")}. Work: ${labels.work.join(", ")}. ` +
 					"detail: the background, reasons and steps, when there is more to know than the line says. " +
-					"No secrets, finances, contact details or passing things; that a feature deals with passwords is fine, a password is not. When a note is no longer true or can be made better, " +
+					"Nothing passing. Words such as password or token are fine; the values themselves are not, unless owner_asked. When a note is no longer true or can be made better, " +
 					"use replaces instead of adding another; give its detail again as far as that is still true.",
 				parameters: {
 					type: "object",
@@ -158,25 +158,38 @@ export class Memory {
 							description:
 								"4 to 8 other names for it, in the owner's language and in English, to find it later, separated by commas",
 						},
+						owner_asked: {
+							type: "boolean",
+							description:
+								"Only when the owner told you to remember this very password, number or other sensitive value. " +
+								"Put the value into detail and say in content what it is for.",
+						},
 						replaces: { type: "integer", description: "The number of the old note, such as 3 for [N3]" },
 					},
 					required: ["content"],
 					additionalProperties: false,
 				},
-				execute: async (_id, args: { content: string; detail?: string; aliases?: string; replaces?: number }) => {
+				execute: async (
+					_id,
+					args: { content: string; detail?: string; aliases?: string; replaces?: number; owner_asked?: boolean },
+				) => {
 					let content: string;
 					let detail = "";
 					let aliases = "";
 					try {
 						({ content } = classify(args.content));
-						detail = checkDetail(args.detail ?? "");
-						// Under a work label, where only secrets and the like are refused.
+						detail = checkDetail(args.detail ?? "", args.owner_asked === true);
+						// Checked like the line itself.
 						if (args.aliases?.trim())
 							aliases = classify(`Project: ${args.aliases.trim().slice(0, 160)}`).content.slice("Project: ".length);
 					} catch (error) {
 						return textResult(
-							`Not stored: ${(error as Error).message}. Leave out secrets, money and contact details, whatever the wording. ` +
-								"If it is none of these, say it in the line in more general words and put the exact ones into detail.",
+							`Not stored: ${(error as Error).message}.${
+								error instanceof SensitiveValue
+									? " Store the rest without that value, if it is worth it, and tell the owner in one line that you did not remember " +
+										"the value and will if they ask you to. If they did ask for it, use owner_asked and put it into detail only."
+									: ""
+							}`,
 							true,
 						);
 					}
@@ -185,7 +198,8 @@ export class Memory {
 					const thread = callContext.getStore()?.thread;
 					const id = await this.add({ content, detail, replaces, thread, ...(aliases ? { aliases } : {}) });
 					if (id === undefined) return textResult(`There is no note N${replaces} in use.`, true);
-					const lost = old?.detail && !detail ? ` Its longer part is gone with the old note: ${old.detail}` : "";
+					const lost =
+						old?.detail && !detail ? ` Its longer part is gone with the old note: ${hideValues(old.detail)}` : "";
 					return textResult(`Stored as [N${id}].${lost}`);
 				},
 			},

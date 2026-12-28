@@ -170,7 +170,8 @@ export const vi = ({ assistant, self: em, owner: anh }: Names): ReturnType<typeo
 			work: "Công việc",
 			text: "Điều cần nhớ",
 			detail: "Chi tiết",
-			detailHint: "Lý do, bối cảnh, các bước. Chỉ được mở ra khi cần. Mật khẩu và khoá sẽ bị từ chối.",
+			detailHint:
+				"Lý do, bối cảnh, các bước. Chỉ được mở ra khi cần. Muốn nhớ mật khẩu thì ghi ở đây, nhưng nó được lưu không mã hoá.",
 			remembered: `${Em} ghi nhớ`,
 			forget: "Quên",
 			learnedIn: "Từ cuộc trò chuyện",
@@ -182,7 +183,7 @@ export const vi = ({ assistant, self: em, owner: anh }: Names): ReturnType<typeo
 			source: "Xem tin gốc",
 			latest: (shown, total) => `${shown} trong ${total} điều`,
 			tooLong: (n) => `Dài quá ${n} ký tự.`,
-			hint: "Một câu ngắn. Mật khẩu, số tài khoản, lương và thông tin liên hệ sẽ bị từ chối.",
+			hint: "Một câu ngắn. Đừng ghi mật khẩu, số tài khoản, mức lương hay thông tin liên hệ ở dòng này.",
 			habits: "Thói quen khi xếp việc",
 			addHabit: "Thêm thói quen",
 			noHabits: "Chưa có thói quen nào.",
