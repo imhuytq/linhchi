@@ -21,7 +21,7 @@ import { useApprovals, useConnected, useDesk, useEvents, usePause, useSession, u
 import { when } from "@/lib/text";
 import { cn } from "@/lib/utils";
 import { useWide } from "@/lib/wide";
-import { Back, ChannelLink, ChannelPage, EverythingPage, isMine, NewChannelPage } from "@/pages/channel";
+import { Back, ChannelLink, ChannelPage, EverythingPage, isMine, NewChannelPage, Proposal } from "@/pages/channel";
 import { OtherPage, OthersPage, useOthers } from "@/pages/chats";
 import { ConnectionsPage } from "@/pages/connections";
 import { CostsPage } from "@/pages/costs";
@@ -131,6 +131,9 @@ function List({ assistant }: { assistant: string }) {
 			{isError && !data && <Problem retry={refetch} />}
 			{open.map(link)}
 			{data && open.length === 0 && <p className="px-3 py-1 text-xs text-muted-foreground">{words.none}</p>}
+			{data?.proposals.map((idea) => (
+				<Proposal key={idea.id} idea={idea} />
+			))}
 			<Item to="/new" icon={PlusIcon}>
 				{words.add}
 			</Item>

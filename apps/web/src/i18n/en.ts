@@ -71,10 +71,8 @@ export const en = ({ assistant }: Names) => ({
 		newsCount: (n: number) => `${n} new`,
 		empty: "What can I do for you? Requests and news that need you show up here too.",
 		emptyChannel: "There is nothing in this channel yet.",
-		propose: (title: string, times: number) =>
-			times > 1
-				? `This came up ${times} times and has no channel. Make one called “${title}”?`
-				: `Make a channel called “${title}”?`,
+		idea: "Suggested",
+		mentioned: (times: number) => `Came up ${times} times and has no channel`,
 		make: "Make the channel",
 		dontMake: "No need",
 		name: "Name of the channel",

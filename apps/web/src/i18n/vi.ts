@@ -64,10 +64,8 @@ export const vi = ({ assistant, self: em, owner: anh }: Names): ReturnType<typeo
 			newsCount: (n) => `${n} tin mới`,
 			empty: `${Anh} cần ${em} làm gì? Việc và tin cần ${anh} xem cũng sẽ hiện ở đây.`,
 			emptyChannel: "Chưa có gì trong kênh này.",
-			propose: (title, times) =>
-				times > 1
-					? `Có ${times} lần nhắc tới chuyện này mà chưa có kênh. Tạo kênh “${title}” nhé?`
-					: `Tạo kênh “${title}” nhé?`,
+			idea: "Gợi ý",
+			mentioned: (times) => `Đã nhắc tới ${times} lần mà chưa có kênh`,
 			make: "Tạo kênh",
 			dontMake: "Không cần",
 			name: "Tên kênh",

@@ -40,7 +40,7 @@ Có sẵn: Telegram, Slack, Google, GitHub, Notion, Linear, ezBookkeeping, Googl
 
 - **Mọi thứ** luôn có sẵn: nói chuyện chung ở đây, và mọi việc đang chờ bạn (yêu cầu, thẻ duyệt, tin soạn sẵn) của tất cả các kênh cũng hiện ở đây. Tin khác trong kênh chỉ hiện một dòng, như "Trang thanh toán: có 3 tin mới".
 - **Kênh** gom một chuyện vào một chỗ, có hội thoại và việc riêng. Đặt tên và một câu "Những gì vào đây", ví dụ "ai đó nhờ review hoặc approve một pull request". Trợ lý dựa vào câu đó để xếp tin; không hợp kênh nào thì ở lại Mọi thứ.
-- Chuyện nhắc tới 3 lần mà chưa có kênh thì trợ lý gợi ý tạo. Chỉ bạn bấm hoặc bảo thì kênh mới được tạo; đã bấm Không cần thì thôi.
+- Chuyện nhắc tới 3 lần mà chưa có kênh thì trợ lý gợi ý tạo: trên web gợi ý nằm trong danh sách kênh bên trái, bấm vào để xem và trả lời. Chỉ bạn bấm hoặc bảo thì kênh mới được tạo; đã bấm Không cần thì thôi.
 - Trả lời thẻ ở kênh hay ở Mọi thứ đều được, bấm một nơi thì nơi kia cũng xong. Đóng kênh thì việc còn chờ chuyển về Mọi thứ, nội dung cũ vẫn xem lại được, nhắn vào là kênh mở lại.
 
 ### Dùng hằng ngày

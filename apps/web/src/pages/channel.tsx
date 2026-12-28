@@ -11,6 +11,7 @@ import { Past } from "@/components/past";
 import { RequestCard } from "@/components/request-card";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
 import { say } from "@/i18n/say";
 import {
@@ -66,33 +67,6 @@ const Settled = ({ request: r }: { request: ClosedRequest }) => (
 	</Past>
 );
 
-function Proposal({ idea }: { idea: TopicList["proposals"][number] }) {
-	const words = say().channels;
-	const press = usePress();
-	const answer = (action: "make" | "no") =>
-		press.mutate(`topic:${action}:${idea.id}`, {
-			onSuccess: (said) => said && toast(said),
-			onError: () => toast.error(say().failed),
-		});
-	return (
-		<article className="flex min-w-0 flex-col gap-3 rounded-xl border border-dashed p-4 text-sm">
-			<p className="outside flex gap-2">
-				<LightbulbIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
-				{words.propose(idea.title, idea.mentions)}
-			</p>
-			{idea.about && <p className="outside text-xs text-muted-foreground">{idea.about}</p>}
-			<div className="flex gap-2">
-				<Button size="sm" isDisabled={press.isPending} onPress={() => answer("make")}>
-					{words.make}
-				</Button>
-				<Button size="sm" variant="ghost" isDisabled={press.isPending} onPress={() => answer("no")}>
-					{words.dontMake}
-				</Button>
-			</div>
-		</article>
-	);
-}
-
 /** A conversation with all that belongs in it, by time. Without `topic`: the main one, which has what waits anywhere. */
 function Feed({ list, topic }: { list: TopicList; topic?: TopicInfo }) {
 	const words = say().channels;
@@ -147,7 +121,6 @@ function Feed({ list, topic }: { list: TopicList; topic?: TopicInfo }) {
 	];
 	const others = topic ? [] : list.topics.filter((t) => t.news > 0 && !t.closed);
 	const last = [
-		...(topic ? [] : list.proposals).map((idea) => ({ key: `i${idea.id}`, node: <Proposal idea={idea} /> })),
 		...others.map((t) => ({
 			key: `n${t.id}`,
 			node: (
@@ -278,6 +251,40 @@ export function NewChannelPage() {
 		<Page title={words.add} note={words.none}>
 			<ChannelForm onDone={(id) => navigate(`/c/${id}`, { replace: true })} />
 		</Page>
+	);
+}
+
+/** A channel the assistant would make, as a line in the list that opens to why, and to the answer. */
+export function Proposal({ idea }: { idea: TopicList["proposals"][number] }) {
+	const words = say().channels;
+	const press = usePress();
+	const answer = (action: "make" | "no") =>
+		press.mutate(`topic:${action}:${idea.id}`, {
+			onSuccess: (said) => said && toast(said),
+			onError: () => toast.error(say().failed),
+		});
+	return (
+		<Collapsible className="group/idea">
+			<CollapsibleTrigger className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-start text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring md:py-1.5">
+				<LightbulbIcon className="size-4 shrink-0" aria-hidden />
+				<span className="min-w-0 flex-1 truncate group-data-expanded/idea:whitespace-normal">{idea.title}</span>
+				<span className="shrink-0 text-xs">{words.idea}</span>
+			</CollapsibleTrigger>
+			<CollapsibleContent>
+				<div className="flex flex-col gap-2 px-3 pt-1 pb-3 text-xs">
+					{idea.about && <p className="outside text-muted-foreground">{idea.about}</p>}
+					{idea.mentions > 1 && <p className="text-muted-foreground">{words.mentioned(idea.mentions)}</p>}
+					<div className="flex flex-wrap gap-2">
+						<Button size="xs" isDisabled={press.isPending} onPress={() => answer("make")}>
+							{words.make}
+						</Button>
+						<Button size="xs" variant="ghost" isDisabled={press.isPending} onPress={() => answer("no")}>
+							{words.dontMake}
+						</Button>
+					</div>
+				</div>
+			</CollapsibleContent>
+		</Collapsible>
 	);
 }
 
