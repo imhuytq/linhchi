@@ -54,6 +54,8 @@ interface Said extends InboxMessage {
 	kind: Hit["kind"];
 	thread: string | undefined;
 	pictures: number;
+	/** Sent to the chat too, although it is in a thread. */
+	alsoOutside?: boolean;
 }
 const NAMES: Record<string, string> = { U1: "Minh", U2: "Bình", U3: "An" };
 
@@ -94,7 +96,8 @@ class FakeInbox implements Inbox {
 	}
 	async read(channel: string, thread: string | null, since: string) {
 		this.reads++;
-		const wanted = (m: Said) => (thread ? m.ts === thread || m.thread === thread : !m.thread && m.ts >= since);
+		const wanted = (m: Said) =>
+			thread ? m.ts === thread || m.thread === thread : (!m.thread || m.alsoOutside) && m.ts >= since;
 		return this.all.filter((m) => m.channel === channel && wanted(m));
 	}
 	async message(channel: string, ts: string) {
@@ -267,23 +270,40 @@ test("an answer next to the thread finds its request, and what Minh promises sta
 	assert.match(asked.at(-1)!, /R1: \[request\] Bình, .*\d\d:\d\d.*, in a thread of this chat: Bình nhờ chạy/);
 	assert.equal(desks.openRequests().length, 0);
 
+	// Written in the thread, and sent to the chat as well: there the answer is right below it.
+	const both = slack.say("G1", now, "U2", "anh approve giúp em nhé", root, "group");
+	slack.all.at(-1)!.alsoOutside = true;
+	answers.push([matter({ summary: "Bình nhờ approve" })]);
+	await later(2);
+	assert.doesNotMatch(asked.at(-1)!, /this is R/);
+	slack.say("G1", now, ME, "done em", undefined, "group");
+	answers.push([matter({ fit: "skip", request: "R2", settled: true })]);
+	await later(2);
+	assert.equal(desks.item(2)!.message_ts, both);
+	assert.match(asked.at(-1)!, /R2: \[request\] Bình, .*, in this chat, and in a thread of it: Bình nhờ approve/);
+	assert.match(
+		asked.at(-1)!,
+		/, this is R2\] Bình: anh approve giúp em nhé\n(--- NEW MESSAGES ---\n)?\d+\. .* Minh: done em/,
+	);
+	assert.equal(desks.openRequests().length, 0);
+
 	slack.say("D1", now, "U2", "sao cái này còn làm tay thế anh");
 	answers.push([matter({ summary: "Bình hỏi sao còn làm tay" })]);
 	await later(2);
 	slack.say("D1", now, ME, "xong rồi, để anh xem nốt mấy cái còn thiếu");
-	answers.push([matter({ request: "R2", promised: true, summary: "Minh sẽ xem nốt mấy cái còn thiếu" })]);
+	answers.push([matter({ request: "R3", promised: true, summary: "Minh sẽ xem nốt mấy cái còn thiếu" })]);
 	await later(2);
 	assert.match(board.edits.at(-1)!.card.text, /sẽ xem nốt[\s\S]*🤝 Anh đã trả lời và hứa làm nốt/);
 	const posts = board.posts.length;
 	await later(3 * 60);
 	assert.equal(board.posts.length, posts, "who has just answered is not reminded within the hour");
 	await later(21 * 60);
-	assert.match(board.posts.at(-1)!.card.text, /R2\. /, "but the next morning");
+	assert.match(board.posts.at(-1)!.card.text, /R3\. /, "but the next morning");
 
 	slack.say("D1", now, "U2", "vâng anh");
-	answers.push([matter({ request: "R2", promised: false, summary: "Bình đồng ý" })]);
+	answers.push([matter({ request: "R3", promised: false, summary: "Bình đồng ý" })]);
 	await later(2);
-	assert.match(asked.at(-1)!, /R2: \[request\]\[promised by the owner\] Bình, .*, in this chat: /);
+	assert.match(asked.at(-1)!, /R3: \[request\]\[promised by the owner\] Bình, .*, in this chat: /);
 	assert.equal(desks.openRequests()[0]!.promised, true, "what others say does not take it back");
 });
 
