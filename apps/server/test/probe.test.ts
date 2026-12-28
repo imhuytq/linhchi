@@ -3,7 +3,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { changes, Probes } from "../src/schedules/probe.ts";
 import { type Plan, Scheduler, Schedules, scheduleTool } from "../src/schedules/schedules.ts";
 import { type CatalogTool, textResult } from "../src/tools.ts";
-import { database } from "./helpers.ts";
+import { database, FakeDecider } from "./helpers.ts";
 
 let schedules: Schedules;
 let drop: () => Promise<void>;
@@ -13,12 +13,14 @@ let looked: object[];
 let asked: string[];
 let answer: object | string;
 let said: string[];
+let decider: FakeDecider;
 beforeEach(async () => {
 	const db = await database();
 	drop = db.drop;
 	schedules = new Schedules(db.db);
 	now = "PR 5: open";
 	[looked, asked, said] = [[], [], []];
+	decider = new FakeDecider();
 	answer = { tell: true, text: "PR 5 đã merge", done: false };
 	const tool = (name: string, access: CatalogTool["access"], more = {}): CatalogTool => ({
 		name,
@@ -42,6 +44,7 @@ beforeEach(async () => {
 	probes = new Probes({
 		schedules,
 		catalog: () => tools,
+		decider,
 		ask: async (_system, request) => {
 			asked.push(request);
 			return typeof answer === "string" ? answer : JSON.stringify(answer);
@@ -203,4 +206,32 @@ test("Linh Chi sets up a check only with a tool that reads, and only when it wor
 	);
 	await use({ action: "change", id, kind: "do" });
 	assert.equal((await schedules.get(id))!.check_tool, null);
+});
+
+test("a decision model may rule a change out, but only when it is sure, also that the watch goes on", async () => {
+	const { id } = await schedules.add(plan({ until: "PR 5 đã merge" }));
+	decider.mode = "on";
+	decider.says = { tell: 0.02, done: 0.01 };
+	const after = await run(id, "PR 5: open, 1 view");
+	assert.deepEqual([asked.length, said.length, after!.seen, after!.idle], [0, 0, "PR 5: open, 1 view", 1]);
+	decider.says = { tell: 0.02, done: 0.4 };
+	await run(id, "PR 5: open, 2 views");
+	assert.deepEqual([asked.length, said.length], [1, 1]);
+	decider.says = new Error("down");
+	await run(id, "PR 5: open, 3 views");
+	assert.deepEqual([asked.length, said.length], [2, 2]);
+
+	decider.mode = "try";
+	decider.recorded.length = 0;
+	decider.says = { tell: 0.02, done: 0.01 };
+	await run(id, "PR 5: open, 4 views");
+	assert.deepEqual([asked.length, said.length], [3, 3], "on trial nothing changes");
+	assert.deepEqual(
+		decider.recorded.map((o) => [o.question, o.agreed]),
+		[
+			["skip", false],
+			["tell", false],
+			["done", true],
+		],
+	);
 });

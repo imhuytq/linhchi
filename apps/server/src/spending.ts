@@ -7,9 +7,10 @@ import { addDays, at, dayOf } from "./time.ts";
 
 /**
  * What a model call was for. event: a message that a service sent. compact: shortening a conversation. requests: sorting
- * what others wrote to the owner. check: a schedule that keeps an eye on something.
+ * what others wrote to the owner. check: a schedule that keeps an eye on something, or a newly chosen model.
+ * memory: whether a note holds a password.
  */
-export type Purpose = "owner" | "schedule" | "event" | "compact" | "requests" | "check";
+export type Purpose = "owner" | "schedule" | "event" | "compact" | "requests" | "check" | "memory";
 
 export interface DaySpent {
 	/** 2026-12-31, on the owner's calendar. */

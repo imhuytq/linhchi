@@ -336,6 +336,11 @@ export function vi(calls: { self: string; owner: string }): Messages {
 			busy: "Một tiến trình khác đang dùng database này.",
 			noWeb: "Chưa có giao diện. Chạy: npm run web",
 		},
+		models: {
+			noKey: (provider) => `${provider} cần có khoá trước đã.`,
+			noAccount: (provider) => `${provider} cần mã tài khoản (Account ID): 32 ký tự, gồm 0–9 và a–f.`,
+			failed: (provider, why) => `${Em} gọi thử thì ${provider} từ chối: ${why}`,
+		},
 		accounts: {
 			none: "Không có tài khoản này.",
 			name: "Tên ngắn chỉ gồm chữ thường không dấu và số, tối đa 20 ký tự.",

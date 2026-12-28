@@ -39,6 +39,15 @@ export class Vault {
 		await rename(temporary, path);
 	}
 
+	/** A key of the app itself, such as that of a model. */
+	key(name: string): Promise<string | undefined> {
+		return this.#read(this.#path(name));
+	}
+
+	setKey(name: string, value: string): Promise<void> {
+		return this.#write(this.#path(name), `${value}\n`);
+	}
+
 	secret(account: string, field: string): Promise<string | undefined> {
 		return this.#read(this.#path("accounts", account, field));
 	}

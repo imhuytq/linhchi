@@ -186,7 +186,39 @@ export interface SkillsInfo {
 	wrong: { name: string; why: string }[];
 }
 export interface SettingsInfo {
+	/** The model that writes. */
 	model: string;
+}
+export interface ModelOption {
+	id: string;
+	name: string;
+	/** USD for a million tokens, by list price; 0 when it is free or not known. */
+	input: number;
+	output: number;
+}
+/** The two models the owner chose, and what there is to choose from. */
+export interface ModelsInfo {
+	providers: {
+		id: string;
+		title: string;
+		/** The key itself is never sent. */
+		hasKey: boolean;
+		/** Of the owner's account there, empty when it is still missing; null when the service needs none. */
+		account: string | null;
+		/** Models that write and use tools. */
+		writers: ModelOption[];
+		/** Models that only decide. */
+		deciders: ModelOption[];
+	}[];
+	writer: { provider: string; model: string };
+	decider: { provider: string; model: string } | null;
+	/** Of the one that decides. try: it is asked as well, only to compare. on: what it is sure of counts. */
+	mode: "off" | "try" | "on";
+	/**
+	 * How it did so far. `purpose`: requests, check or memory. In the question `skip`, `yes` counts what it would leave, or
+	 * left, to nobody. `right`: of those `compared`, how often the model that writes came to the same.
+	 */
+	compared: { purpose: string; question: string; total: number; yes: number; compared: number; right: number }[];
 }
 /** A service that can be connected, with the form for an account of it. */
 export interface PluginInfo {
@@ -241,7 +273,7 @@ export interface AccountInfo {
 	}[];
 }
 export interface CostInfo {
-	/** Today last. Days are the owner's. `by`: owner, schedule, event, compact, requests, check, or earlier. */
+	/** Today last. Days are the owner's. `by`: owner, schedule, event, compact, requests, check, memory, or earlier. */
 	days: { day: string; usd: number; calls: number; by: Record<string, number> }[];
 }
 export interface SessionInfo {

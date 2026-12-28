@@ -8,6 +8,7 @@ import type {
 	HeardList,
 	MemoryInfo,
 	MessageList,
+	ModelsInfo,
 	PluginInfo,
 	ProfileInfo,
 	ScheduleInfo,
@@ -124,6 +125,7 @@ export const useScript = (name: string) => useManaged<{ code: string }>(`script 
 export const useSettings = () => useManaged<SettingsInfo>("settings", "/settings");
 export const useAccounts = () => useManaged<{ accounts: AccountInfo[] }>("accounts", "/accounts", 15_000);
 export const usePlugins = () => useManaged<{ plugins: PluginInfo[] }>("plugins", "/plugins");
+export const useModels = () => useManaged<ModelsInfo>("models", "/models");
 export const useProfile = () => useManaged<ProfileInfo>("profile", "/profile");
 export const useCosts = (days: number) =>
 	useQuery({

@@ -18,7 +18,7 @@ import {
 	type InboxMessage,
 } from "../src/plugin.ts";
 import type { Store } from "../src/store.ts";
-import { database, setup, tool } from "./helpers.ts";
+import { database, FakeDecider, setup, tool } from "./helpers.ts";
 
 const ME = "U1";
 const MINUTE = 60_000;
@@ -125,6 +125,7 @@ let slack: FakeInbox;
 let inboxes: Record<string, FakeInbox>;
 let accounts: AccountStore;
 let desk: Desk;
+let decider: FakeDecider;
 let asked: string[];
 let answers: (object[] | string | Error)[];
 let merged: string | undefined;
@@ -159,6 +160,7 @@ const make = () =>
 		mainThread: () => store.threadAt(HOME),
 		notify: async (_thread, text) => void told.push(text),
 		code: { any: true, for: async () => host },
+		decider,
 		classify: async (_system, request, pictures = []) => {
 			images = pictures.length;
 			asked.push(request);
@@ -180,6 +182,7 @@ beforeEach(async () => {
 	slack = new FakeInbox("Slack");
 	inboxes = { slack };
 	accounts = new AccountStore(db.db);
+	decider = new FakeDecider();
 	asked = [];
 	answers = [];
 	merged = undefined;
@@ -1115,4 +1118,86 @@ test("what others settle is recorded with who said it and where, and found again
 		found,
 		/H1 \| .* \| An, #chung \| Nhóm chuyển sang pnpm vì cài nhanh hơn \| https:\/\/x\.slack\.com\/C1\//,
 	);
+});
+
+const QUIET_TALK = { waiting: 0.02, urgent: 0.01, worth: 0.03, goes_on: 0.02, lasting: 0.01, review: 0.01 };
+
+test("a decision model spares the model that writes what is sure to need nobody, and nothing else", async () => {
+	decider.mode = "on";
+	decider.says = QUIET_TALK;
+	slack.say("D1", now, "U2", "haha chuẩn luôn");
+	await later(2);
+	assert.deepEqual([decider.asked.length, asked.length, board.posts.length], [1, 0, 0]);
+	assert.deepEqual(decider.recorded, [{ question: "skip", said: true, sure: true, agreed: null }]);
+	await later(2);
+	assert.equal(decider.asked.length, 1, "it is done with");
+
+	// In doubt, about an open request, with a file, or when Minh is called by name, it is read as before.
+	const read = async (says: FakeDecider["says"], change: Partial<Said> = {}) => {
+		const before = asked.length;
+		decider.says = says;
+		slack.say("D1", now, "U2", "tin mới");
+		Object.assign(slack.all.at(-1)!, change);
+		answers.push([matter({ fit: "skip" })]);
+		await later(2);
+		assert.equal(asked.length, before + 1);
+		return asked.at(-1)!;
+	};
+	assert.doesNotMatch(await read({ ...QUIET_TALK, waiting: 0.3 }), /sorted already/);
+	await read({ ...QUIET_TALK, worth: 0.5, lasting: 0.4 });
+	await read(QUIET_TALK, { enclosed: ["ảnh.png"] });
+	await read(QUIET_TALK, { mentionsOwner: true });
+	assert.doesNotMatch(await read(new Error("down")), /sorted already/);
+});
+
+test("what the decision model is sure of holds for a single matter, and the writer is told", async () => {
+	desks.createTopic("Tính năng A", "Mọi thứ về tính năng A");
+	decider.mode = "on";
+	decider.says = { waiting: 0.97, urgent: 0.95, channel: "T1", worth: 0.99 };
+	slack.say("D1", now, "U2", "anh xem giúp em");
+	answers.push([matter({ urgent: false, fit: "quick" })]);
+	await later(2);
+	assert.match(asked[0]!, /sorted already: someone waits for the owner: yes; urgent: yes; belongs to T1\./);
+	const [item] = desks.openRequests();
+	assert.deepEqual([item!.topic_id, item!.urgent], [1, true]);
+
+	decider.says = { waiting: 0.01, request: "R1", settled: 0.98 };
+	slack.say("D1", now, ME, "xong rồi nhé");
+	answers.push([matter({ waiting: false, kind: "note" })]);
+	await later(2);
+	assert.equal(desks.openRequests().length, 0);
+
+	decider.says = { waiting: 0.03, channel: "T1", worth: 0.9 };
+	slack.say("D2", now, "U3", "việc một, việc hai");
+	answers.push([matter({ summary: "một" }), matter({ summary: "hai" })]);
+	await later(2);
+	assert.deepEqual(
+		desks.openRequests().map((i) => i.topic_id),
+		[null, null],
+		"with two matters nobody knows which was meant, and a request is never dropped",
+	);
+});
+
+test("on trial both read everything, nothing changes, and the answers are compared", async () => {
+	decider.mode = "try";
+	decider.says = QUIET_TALK;
+	slack.say("D1", now, "U2", "anh duyệt giúp em");
+	answers.push([matter({ waiting: true })]);
+	await later(2);
+	assert.equal(desks.openRequests().length, 1);
+	assert.doesNotMatch(asked[0]!, /sorted already/);
+	const said = Object.fromEntries(decider.recorded.map((o) => [o.question, [o.sure, o.agreed]]));
+	assert.deepEqual(said, {
+		skip: [true, false],
+		waiting: [true, false],
+		channel: [true, true],
+		request: [true, true],
+		urgent: [true, true],
+	});
+	decider.recorded.length = 0;
+	slack.say("D2", now, "U3", "haha");
+	answers.push([matter({ fit: "skip" })]);
+	decider.says = { ...QUIET_TALK, request: "none" };
+	await later(2);
+	assert.deepEqual(decider.recorded, [{ question: "skip", said: true, sure: true, agreed: true }]);
 });

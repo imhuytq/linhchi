@@ -5,7 +5,16 @@ import type { Image, Inbox, InboxMessage } from "../plugin.ts";
 import { hideSecrets } from "../text.ts";
 import { when } from "../time.ts";
 import type { Item, Place, Topic } from "./desk-store.ts";
-import { type Fact, type Matter, parseFacts, parseLook, parseTriage, triagePrompt, triageRequest } from "./triage.ts";
+import {
+	type Fact,
+	type Matter,
+	parseFacts,
+	parseLook,
+	parseTriage,
+	type TriageInput,
+	triagePrompt,
+	triageRequest,
+} from "./triage.ts";
 
 export interface Line {
 	message: InboxMessage;
@@ -14,7 +23,7 @@ export interface Line {
 	text: string;
 	author: string;
 }
-interface Knowledge {
+export interface Knowledge {
 	open: Item[];
 	settled: Item[];
 	/** Of this thread. */
@@ -96,7 +105,7 @@ export class Reader {
 	/**
 	 * Asks the model what the new lines are about. It may ask to see older messages or pictures, which code then fetches
 	 * from this conversation only. `matters` is undefined when the answer could not be understood. They refer to the
-	 * returned `lines`.
+	 * returned `lines`. `hint`: what is known about them already.
 	 */
 	async matters(
 		place: Place,
@@ -104,6 +113,7 @@ export class Reader {
 		known: Knowledge,
 		now: Date,
 		called: () => void,
+		hint = "",
 	): Promise<{ matters: Matter[] | undefined; facts: Fact[]; lines: Line[] }> {
 		const pictures: { ts: string; image: Image }[] = [];
 		let note = "";
@@ -111,7 +121,11 @@ export class Reader {
 			const mayLook = call < MAX_CALLS;
 			const shown = pictures.map((p) => lines.findIndex((l) => l.message.ts === p.ts) + 1);
 			const seen = shown.length > 0 ? `The pictures belong to messages ${shown.join(", ")}.` : "";
-			const request = await this.#request(place, lines, known, now, mayLook, [seen, note].filter(Boolean).join(" "));
+			const request = triageRequest({
+				...(await this.input(place, lines, known, now)),
+				mayLook,
+				note: [hint, seen, note].filter(Boolean).join(" "),
+			});
 			called();
 			const answer = await this.#classify(
 				triagePrompt(this.#inbox.service, this.#reviews),
@@ -137,8 +151,9 @@ export class Reader {
 		}
 	}
 
-	async #request(place: Place, lines: Line[], known: Knowledge, now: Date, mayLook: boolean, note: string) {
-		return triageRequest({
+	/** All that a model needs to know to sort the lines. */
+	async input(place: Place, lines: Line[], known: Knowledge, now: Date): Promise<TriageInput> {
+		return {
 			service: this.#inbox.service,
 			me: await this.#inbox.owner(),
 			now: when(now),
@@ -167,8 +182,7 @@ export class Reader {
 				const seen = reactions.length > 0 ? ` (the owner reacted: ${reactions.join(", ")})` : "";
 				return { isNew: l.isNew, text: `[${when(at(l.message.ts))}] ${l.author}: ${l.text}${seen}` };
 			}),
-			mayLook,
-			note,
-		});
+			mayLook: false,
+		};
 	}
 }

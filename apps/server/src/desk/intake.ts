@@ -1,13 +1,18 @@
 import type { AccountStore } from "../accounts/account-store.ts";
 import type { CodeHosts } from "../accounts/code-hosts.ts";
 import type { Classify } from "../engine/ask.ts";
+import type { Decider } from "../engine/decider.ts";
 import { errorKind, log } from "../log.ts";
+import { mayKeep } from "../memory/guard.ts";
 import type { Search } from "../memory/search.ts";
+import { secretsIn } from "../memory/secrets.ts";
 import { type BoardCard, type Heard, type Hit, type Inbox, PlaceGone } from "../plugin.ts";
+import { refsIn } from "../refs.ts";
 import type { DeskStore, Item, Place } from "./desk-store.ts";
 import { keep } from "./facts.ts";
 import { file, unread } from "./filing.ts";
-import { byOthers, Reader } from "./reader.ts";
+import { byOthers, type Knowledge, type Line, Reader } from "./reader.ts";
+import { compare, decidedNote, type Sorted, settle, sort } from "./sorting.ts";
 import type { Fact, Matter } from "./triage.ts";
 
 const MINUTE = 60_000;
@@ -54,6 +59,7 @@ export interface IntakeOptions {
 	/** Undefined while the account is closed. */
 	inbox(account: string): Inbox | undefined;
 	classify: Classify;
+	decider: Decider;
 	code: Pick<CodeHosts, "any">;
 	/** A request that is shown already has news. `card`: what to show instead of the request itself. */
 	changed(item: Item, card?: BoardCard): Promise<void>;
@@ -204,16 +210,36 @@ export class Intake {
 			habits: this.#desk.habitLines(),
 			corrections: this.#desk.corrections(),
 		};
+		const { decider } = this.#o;
+		const sorting =
+			decider.mode === "off" ? undefined : this.#sort(reader, { place, lines: first.lines, known, now, others });
+		const sorted = decider.mode === "on" ? await sorting : undefined;
+		if (sorted?.skip) {
+			this.#failures.delete(place.key);
+			this.#desk.markHandled(place.key, until, now);
+			await decider.record("requests", [{ question: "skip", said: true, sure: true, agreed: null }]);
+			return log("desk.skipped", { messages: said.length });
+		}
+
 		let { lines } = first;
 		let matters: Matter[] | undefined;
 		let facts: Fact[] = [];
 		let failure: unknown;
 		try {
 			const called = () => this.#calls.push(now.getTime());
-			({ matters, facts, lines } = await reader.matters(place, lines, known, now, called));
+			({ matters, facts, lines } = await reader.matters(
+				place,
+				lines,
+				known,
+				now,
+				called,
+				sorted && decidedNote(sorted),
+			));
+			if (matters && sorted) matters = settle(matters, sorted);
 		} catch (error) {
 			failure = error;
 		}
+		const answered = matters;
 		if (!matters) {
 			if (!this.#failed(place.key, !failure, now, failure)) return;
 			matters = others ? [unread(label)] : []; // say so rather than drop it unseen
@@ -221,6 +247,13 @@ export class Intake {
 		}
 		this.#failures.delete(place.key);
 
+		// What the rules refuse is left out first, so that it is not sent to yet another service.
+		facts = facts.filter((f) => mayKeep(`${f.text} ${f.aliases}`));
+		const secret = await secretsIn(
+			decider,
+			facts.map((f) => f.text),
+		);
+		facts = facts.filter((_, i) => !secret[i]);
 		const me = facts.length > 0 ? await inbox.owner() : "";
 		const { changed, added, kept } = this.#desk.atomically((desk) => {
 			const result = file(desk, {
@@ -240,6 +273,32 @@ export class Intake {
 		});
 		log("desk.read", { messages: lines.filter((l) => l.isNew).length, matters: matters.length, added, kept });
 		for (const { item, card } of changed) await this.#o.changed(item, card);
+		if (decider.mode === "try" && answered) {
+			const recorded = changed.length + added + kept > 0;
+			// Not waited for: this is only to compare.
+			void sorting?.then((s) => s && decider.record("requests", compare(s, answered, recorded)));
+		}
+	}
+
+	/** What a decision model makes of the new messages. Undefined when it cannot tell: then they are read as usual. */
+	async #sort(
+		reader: Reader,
+		about: { place: Place; lines: Line[]; known: Knowledge; now: Date; others: boolean },
+	): Promise<Sorted | undefined> {
+		const { place, lines, known, now, others } = about;
+		const fresh = lines.filter((l) => l.isNew);
+		try {
+			const input = await reader.input(place, lines, known, now);
+			// What a pull request or issue belongs to is known for certain.
+			input.threadTopic ??= this.#desk.topicOfRefs(refsIn(fresh.map((l) => l.text).join("\n"))) ?? null;
+			const sorted = await sort(this.#o.decider, input, this.#o.code.any, others);
+			// It cannot see files, and who calls the owner by name is always heard.
+			const mustRead = fresh.some((l) => byOthers(l) && (l.message.mentionsOwner || l.message.enclosed.length > 0));
+			return { ...sorted, skip: sorted.skip && !mustRead };
+		} catch (error) {
+			log("desk.sort_failed", { error: errorKind(error) });
+			return undefined;
+		}
 	}
 
 	/** Requests settled earlier that share words with what was just said. Whether one is alike is for the model. */

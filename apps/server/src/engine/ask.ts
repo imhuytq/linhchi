@@ -13,7 +13,7 @@ export type Classify = (system: string, request: string, images?: Image[]) => Pr
 export function asker(
 	models: Models,
 	model: Model<Api>,
-	apiKey: string,
+	access: { apiKey: string; env?: Record<string, string> },
 	spent: (answer: AssistantMessage) => Promise<void>,
 ): Classify {
 	return async (system, request, images = []) => {
@@ -33,7 +33,7 @@ export function asker(
 					},
 				],
 			},
-			{ apiKey, reasoning: "low", maxTokens: 8000, signal: AbortSignal.timeout(120_000) },
+			{ ...access, reasoning: "low", maxTokens: 8000, signal: AbortSignal.timeout(120_000) },
 		);
 		await spent(answer);
 		if (failed(answer)) throw new Error("Model call failed");

@@ -6,7 +6,7 @@ import { Noted } from "../src/memory/noted.ts";
 import { Search, searchTool } from "../src/memory/search.ts";
 import { type BoardCard, HomeGone } from "../src/plugin.ts";
 import { type CatalogTool, callContext } from "../src/tools.ts";
-import { database } from "./helpers.ts";
+import { database, FakeDecider } from "./helpers.ts";
 
 const WORK = [
 	"Dự án: HM",
@@ -223,6 +223,30 @@ test("what is remembered in a chat is shown there with a button, and the card fo
 		await say({ content: "Sở thích: Anh thích sữa" });
 		await noted.idle();
 		assert.deepEqual(texts, ["🧠 Em ghi nhớ: Sở thích: Anh thích sữa"]);
+	} finally {
+		await drop();
+	}
+});
+
+test("a decision model finds passwords that no rule finds, and only where Minh did not ask for them", async () => {
+	const { db, drop } = await database();
+	try {
+		const decider = new FakeDecider();
+		const memory = new Memory(db, decider);
+		const [remember] = memory.tools() as [CatalogTool];
+		const run = async (args: object) => (await remember.execute("1", args as never)).isError === true;
+		const note = { content: "Cá nhân: vào nhà kho thì đọc câu vừng ơi mở ra" };
+		decider.says = { text_1: 0.97 };
+		assert.equal(await run(note), false, "off");
+		decider.mode = "on";
+		assert.equal(await run(note), true);
+		assert.equal(await run({ ...note, owner_asked: true }), false);
+		assert.equal(await run({ content: "Cá nhân: mật khẩu là hoahong" }), true);
+		assert.equal(decider.asked.length, 1, "what the rules find is sent nowhere");
+		decider.says = { text_1: 0.6 };
+		assert.equal(await run(note), false, "in doubt the rules stand alone");
+		decider.says = new Error("down");
+		assert.equal(await run(note), false);
 	} finally {
 		await drop();
 	}

@@ -338,6 +338,11 @@ export const en = {
 		busy: "Another process is using this database.",
 		noWeb: "The web interface is not built yet. Run: npm run web",
 	},
+	models: {
+		noKey: (provider: string) => `${provider} needs a key first.`,
+		noAccount: (provider: string) => `${provider} needs the account ID: 32 characters, 0 to 9 and a to f.`,
+		failed: (provider: string, why: string) => `I tried it and ${provider} refused: ${why}`,
+	},
 	accounts: {
 		none: "There is no such account.",
 		name: "A short name has only lower-case letters and digits, at most 20.",

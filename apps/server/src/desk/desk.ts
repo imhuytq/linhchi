@@ -2,6 +2,7 @@ import type { ClosedRequest, DeskButton, DeskInfo, TopicList } from "@linhchi/ap
 import type { AccountStore } from "../accounts/account-store.ts";
 import type { CodeHosts } from "../accounts/code-hosts.ts";
 import type { Classify } from "../engine/ask.ts";
+import type { Decider } from "../engine/decider.ts";
 import { say } from "../i18n/say.ts";
 import { errorKind, log } from "../log.ts";
 import type { Search } from "../memory/search.ts";
@@ -38,6 +39,8 @@ export interface DeskOptions {
 	/** Without a host for it, a review is only known to be done from what people write. */
 	code: Pick<CodeHosts, "for" | "any">;
 	classify: Classify;
+	/** Sorts messages first, where the owner chose a model for that. */
+	decider: Decider;
 	/** The conversation where everything comes together. */
 	mainThread(): Promise<string>;
 	/** Deletes a note about the owner. False when it was gone already. */

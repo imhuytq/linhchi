@@ -1,11 +1,13 @@
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import type { Db } from "../db.ts";
+import { type Decider, NO_DECIDER } from "../engine/decider.ts";
 import { say } from "../i18n/say.ts";
 import { errorKind, log } from "../log.ts";
 import { heard, NOW, notes, nul } from "../schema.ts";
 import { local } from "../time.ts";
 import { type CatalogTool, callContext, textResult } from "../tools.ts";
 import { checkDetail, classify, hideValues, MAX_DETAIL, MAX_LEN, SensitiveValue } from "./guard.ts";
+import { secretsIn } from "./secrets.ts";
 
 export type Note = Pick<typeof notes.$inferSelect, "id" | "content" | "detail" | "thread_id" | "created_at">;
 const NOTE = {
@@ -32,8 +34,11 @@ const MAX_SHOWN = 4000;
 export class Memory {
 	readonly #db: Db;
 	readonly #listeners = new Set<(change: NoteChange, thread: string | undefined) => void>();
-	constructor(db: Db) {
+	readonly #decider: Decider;
+	/** `decider`: looks for passwords that no rule finds. */
+	constructor(db: Db, decider: Decider = NO_DECIDER) {
 		this.#db = db;
+		this.#decider = decider;
 	}
 
 	/** Calls `listener` when a note changes, with the conversation where that happened. */
@@ -182,6 +187,9 @@ export class Memory {
 						// Checked like the line itself.
 						if (args.aliases?.trim())
 							aliases = classify(`Project: ${args.aliases.trim().slice(0, 160)}`).content.slice("Project: ".length);
+						const all = [content, detail, aliases].filter(Boolean).join("\n");
+						if (!args.owner_asked && (await secretsIn(this.#decider, [all]))[0])
+							throw new SensitiveValue(say().memory.value);
 					} catch (error) {
 						return textResult(
 							`Not stored: ${(error as Error).message}.${

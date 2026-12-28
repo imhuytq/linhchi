@@ -1,0 +1,182 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, mock, test } from "node:test";
+import { Vault } from "../src/accounts/vault.ts";
+import { Ai, BadChoice } from "../src/engine/ai.ts";
+import { Decisions } from "../src/engine/decider.ts";
+import { Spending } from "../src/spending.ts";
+import { database } from "./helpers.ts";
+
+const ACCOUNT = "0123456789abcdef".repeat(2);
+const KEY = "key-for-tests-only";
+const QUESTIONS = {
+	asks: { type: "bool" as const, instructions: "Asks?", criteria: { true: "yes", false: "no" } },
+	where: { type: "choice" as const, instructions: "Where?", criteria: { T1: "Work", none: "None" } },
+};
+
+let base: Awaited<ReturnType<typeof database>>;
+let secrets: string;
+let calls: { url: string; auth: string | null; body: any }[];
+let refuse: boolean;
+beforeEach(async () => {
+	base = await database();
+	secrets = mkdtempSync(join(tmpdir(), "ai-"));
+	calls = [];
+	refuse = false;
+	// The services as their documentation describes them.
+	mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
+		const request = new Request(input, init);
+		const body = JSON.parse(await request.text());
+		calls.push({ url: request.url, auth: request.headers.get("authorization"), body });
+		if (refuse) return Response.json({ success: false, errors: [{ message: `No such key ${KEY}` }] }, { status: 401 });
+		if (request.url.endsWith("/v1/decisions")) {
+			const answers = body.questions.map((q: any) =>
+				q.type === "choice"
+					? {
+							type: "choice",
+							name: q.name,
+							choice: q.choices[0].value,
+							confidence: 0.9,
+							probabilities: q.choices.map((c: any, i: number) => ({ value: c.value, probability: i ? 0 : 1 })),
+						}
+					: { type: "predicate", name: q.name, probability: 0.97 },
+			);
+			return Response.json({
+				model: body.model,
+				answers,
+				usage: { input_tokens: 1000, output_tokens: 0, total_tokens: 1000 },
+			});
+		}
+		const { questions } = body.input ?? body;
+		const answers = Object.fromEntries(
+			Object.entries<any>(questions).map(([id, q]) => [
+				id,
+				q.type === "choice"
+					? {
+							type: "choice",
+							choice: Object.keys(q.criteria)[0],
+							confidence: 1,
+							probabilities: Object.fromEntries(Object.keys(q.criteria).map((c, i) => [c, i ? 0 : 1])),
+						}
+					: { type: "noul", noul: 0.97 },
+			]),
+		);
+		const result = { model: "x", answers, usage: { input_tokens: 1000, output_tokens: 0 } };
+		return Response.json(body.input ? { success: true, result } : result);
+	});
+});
+afterEach(async () => {
+	mock.restoreAll();
+	rmSync(secrets, { recursive: true });
+	await base.drop();
+});
+
+const open = () =>
+	Ai.open({
+		store: base.store,
+		vault: new Vault(secrets),
+		spending: new Spending(base.db),
+		decisions: new Decisions(base.db),
+		usual: { provider: "anthropic", model: "claude-sonnet-5-6" },
+	});
+
+test("without a choice Anthropic writes and nothing decides", async () => {
+	const ai = await open();
+	assert.equal(ai.mode, "off");
+	assert.equal(ai.writer.provider, "anthropic");
+	assert.match(ai.problem()!, /anthropic-api-key/);
+	await new Vault(secrets).setKey("anthropic-api-key", KEY);
+	assert.equal((await open()).problem(), undefined);
+	await assert.rejects(ai.decide("requests", {}, QUESTIONS));
+	assert.equal(calls.length, 0);
+});
+
+test("every service that decides is reached at its own address, with the key and what it costs", async () => {
+	for (const [provider, model, url] of [
+		["cloudflare-workers-ai", "@cf/cloudflare/clef-2", `/accounts/${ACCOUNT}/ai/run`],
+		["openai", "gpt-6-luna", "https://api.openai.com/v1/decisions"],
+		["typesafe", "jev-latest", "https://api.typesafe.ai/v1/systemone"],
+		["openrouter", "google/gemini-decision-2", "openrouter.ai/api/v1/systemone"],
+	] as const) {
+		const ai = await open();
+		const account = provider === "cloudflare-workers-ai" ? { account: ACCOUNT } : {};
+		await ai.change({ part: "decider", provider, model, key: KEY, mode: "on", ...account });
+		assert.equal(ai.mode, "on", provider);
+		const answers = await ai.decide("requests", { text: "chào" }, QUESTIONS);
+		assert.deepEqual(
+			[answers.asks, answers.where?.type === "choice" && answers.where.choice],
+			[{ type: "bool", probability: 0.97 }, "T1"],
+		);
+		const { url: called, auth } = calls.at(-1)!;
+		assert.ok(called.includes(url), `${provider}: ${called}`);
+		assert.equal(auth, `Bearer ${KEY}`);
+	}
+	const spent = base.sql(
+		"select model, input, round(usd, 8) as usd from spending where purpose = 'requests' order by id",
+	);
+	assert.deepEqual(spent[0], { model: "@cf/cloudflare/clef-2", input: 1000, usd: 0.00024 });
+	assert.equal(spent.length, 4);
+});
+
+test("a choice counts only once it was tried, survives a restart, and never shows its key", async () => {
+	const ai = await open();
+	const clef = {
+		part: "decider" as const,
+		provider: "cloudflare-workers-ai",
+		model: "@cf/cloudflare/clef-2",
+		mode: "try" as const,
+	};
+	const wrong = (change: object) =>
+		ai.change({ ...clef, ...change }).then(
+			() => assert.fail("accepted"),
+			(error) => {
+				assert.ok(error instanceof BadChoice, String(error));
+				return error.message;
+			},
+		);
+	assert.match(await wrong({}), /khoá/);
+	assert.match(await wrong({ key: KEY, account: "../x" }), /Account ID/);
+	assert.match(await wrong({ key: KEY, account: ACCOUNT, model: "clef-9" }), /clef-9/);
+	assert.equal(calls.length, 0);
+	refuse = true;
+	const why = await wrong({ key: KEY, account: ACCOUNT });
+	assert.match(why, /từ chối/);
+	assert.ok(!why.includes(KEY), "services may repeat the key");
+	assert.deepEqual([readdirSync(secrets), ai.mode], [[], "off"]);
+
+	refuse = false;
+	await ai.change({ ...clef, key: KEY, account: ACCOUNT });
+	const file = join(secrets, "cloudflare-api-token");
+	assert.deepEqual([readFileSync(file, "utf8"), statSync(file).mode & 0o777], [`${KEY}\n`, 0o600]);
+	const again = await open();
+	assert.equal(again.mode, "try");
+	const info = await again.info();
+	assert.ok(!JSON.stringify(info).includes(KEY));
+	assert.deepEqual(info.decider, { provider: clef.provider, model: clef.model });
+	const from = info.providers.find((p) => p.id === clef.provider)!;
+	assert.deepEqual([from.hasKey, from.account], [true, ACCOUNT]);
+	const before = calls.length;
+	await again.change({ ...clef, mode: "off" });
+	assert.deepEqual([again.mode, calls.length], ["off", before], "turning it off needs no call");
+});
+
+test("what is too long for the model is not sent, as it might be cut off without a word", async () => {
+	const ai = await open();
+	const jev = { part: "decider" as const, provider: "typesafe", model: "jev-latest", key: KEY, mode: "on" as const };
+	await ai.change(jev);
+	const before = calls.length;
+	await assert.rejects(ai.decide("requests", { text: "a ".repeat(200_000) }, QUESTIONS), /Too long/);
+	assert.equal(calls.length, before);
+});
+
+test("the comparison counts what was sure and what the model that writes said too", async () => {
+	const decisions = new Decisions(base.db);
+	const row = (sure: boolean, agreed: boolean | null) => ({ question: "waiting", said: true, sure, agreed });
+	await decisions.add("m", "requests", [row(true, true), row(true, false), row(false, null)]);
+	await decisions.add("other", "requests", [row(true, true)]);
+	assert.deepEqual(await decisions.summary("m"), [
+		{ purpose: "requests", question: "waiting", total: 3, yes: 3, compared: 2, right: 1 },
+	]);
+});

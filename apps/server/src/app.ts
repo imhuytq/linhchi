@@ -1,9 +1,8 @@
-import { createModels } from "@earendil-works/pi-ai";
-import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import type { Accounts } from "./accounts/accounts.ts";
 import { assistantFor, Channels } from "./accounts/channels.ts";
 import { CodeHosts } from "./accounts/code-hosts.ts";
 import { Following } from "./accounts/following.ts";
+import { Vault } from "./accounts/vault.ts";
 import { Box } from "./box/box.ts";
 import { codeTools } from "./box/code.ts";
 import { Scripts, scriptTools } from "./box/scripts.ts";
@@ -11,7 +10,8 @@ import type { Managed } from "./channels/manage.ts";
 import * as config from "./config.ts";
 import { Desk } from "./desk/desk.ts";
 import { DeskStore } from "./desk/desk-store.ts";
-import { asker } from "./engine/ask.ts";
+import { Ai } from "./engine/ai.ts";
+import { Decisions } from "./engine/decider.ts";
 import { Engine } from "./engine/engine.ts";
 import { say } from "./i18n/say.ts";
 import { errorKind, log } from "./log.ts";
@@ -24,7 +24,7 @@ import type { ChannelPart } from "./plugin.ts";
 import { Probes } from "./schedules/probe.ts";
 import { Scheduler, Schedules, scheduleTool } from "./schedules/schedules.ts";
 import { putInBox, Skills, skillTool } from "./skills.ts";
-import { type Purpose, Spending } from "./spending.ts";
+import { Spending } from "./spending.ts";
 import type { Store } from "./store.ts";
 
 /** The conversation where everything comes together. Chosen once, so that its history stays in one place. */
@@ -47,11 +47,16 @@ export interface App {
 
 /** `terminal`: a channel that belongs to no account. The accounts' own channels then receive nothing. */
 export async function createApp({ db, store, unlock }: Database, terminal?: ChannelPart): Promise<App> {
-	const models = createModels({ identity: { userAgent: "short", attribution: null } });
-	models.setProvider(anthropicProvider());
-	const model = models.getModel("anthropic", config.modelId);
-	if (!model) throw new Error(say().config.model(config.modelId));
-	const apiKey = config.anthropicKey();
+	const spending = new Spending(db);
+	const ai = await Ai.open({
+		store,
+		vault: new Vault(config.secretsPath),
+		spending,
+		decisions: new Decisions(db),
+		usual: { provider: "anthropic", model: config.modelId },
+	});
+	const problem = ai.problem();
+	if (problem) config.stop(problem);
 
 	const listeners = new Set<() => void>();
 	const { accounts, accountStore } = await openAccounts(db, {
@@ -67,13 +72,11 @@ export async function createApp({ db, store, unlock }: Database, terminal?: Chan
 	const code = new CodeHosts(() => accounts.having("code"));
 	const inbox = (id: string) => accounts.having("inbox").find(([account]) => account === id)?.[1];
 
-	const memory = new Memory(db);
+	const memory = new Memory(db, ai);
 	const noted = new Noted(memory, store, channels);
 	const search = new Search(db);
 	const schedules = new Schedules(db);
 	const deskStore = new DeskStore(db);
-	const spending = new Spending(db);
-	const askFor = (purpose: Purpose) => asker(models, model, apiKey, (answer) => spending.add(purpose, answer));
 
 	/** Whether the account that shows a conversation is still there, open or not. */
 	const isKept = async (home: string) => (await accountStore.get(home.split(":")[0]!)) !== undefined;
@@ -115,7 +118,8 @@ export async function createApp({ db, store, unlock }: Database, terminal?: Chan
 				.filter((id) => on.has(id));
 		},
 		code,
-		classify: askFor("requests"),
+		classify: ai.ask("requests"),
+		decider: ai,
 		mainThread,
 		forget: async (note) => (await memory.forget(note)) !== undefined,
 		notify: (thread, text) => engine.notify(thread, text),
@@ -126,7 +130,7 @@ export async function createApp({ db, store, unlock }: Database, terminal?: Chan
 	const scriptsInBox = scriptTools(scripts, box, (name) => putInBox(skills, box, name));
 	const codeInBox = codeTools(db, box, (repo) => code.for(repo));
 	const catalog = () => [...accounts.tools(), ...scriptsInBox, ...(code.any ? codeInBox : [])];
-	const probes = new Probes({ schedules, catalog, ask: askFor("check"), notify });
+	const probes = new Probes({ schedules, catalog, ask: ai.ask("check"), decider: ai, notify });
 	const deskTools = desk.tools();
 	const always = [
 		searchTool(search, (item) => desk.link(item)),
@@ -140,8 +144,11 @@ export async function createApp({ db, store, unlock }: Database, terminal?: Chan
 		store,
 		channel: channels,
 		mainHome: async () => (await store.thread(await mainThread()))?.home ?? null,
-		model,
-		streamFn: (m, context, options) => models.streamSimple(m, context, { ...options, apiKey }),
+		// Read before every run, as the owner can choose another at any time.
+		get model() {
+			return ai.writer;
+		},
+		streamFn: ai.stream,
 		persona: () =>
 			persona({ guides: accounts.guides(), requests: reads(), code: code.any, skills: skills.list().skills }),
 		coreTools: () => [
@@ -189,7 +196,7 @@ export async function createApp({ db, store, unlock }: Database, terminal?: Chan
 			spending,
 			accounts,
 			accountStore,
-			model: model.name,
+			ai,
 		},
 		mainThread,
 		onAccounts(listener) {

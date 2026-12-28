@@ -482,6 +482,23 @@ export const pushes = sqliteTable("pushes", {
 
 export const settings = sqliteTable("settings", { key: text().primaryKey(), value: json<unknown>().notNull() });
 
+/** How the answers of a decision model compare with those of the model that writes. Nothing of what was read. */
+export const decisions = sqliteTable(
+	"decisions",
+	{
+		id: id(),
+		at: now(),
+		model: text().notNull(),
+		purpose: text().notNull(),
+		question: text().notNull(),
+		said: flag().notNull(),
+		sure: flag().notNull(),
+		/** Empty when nobody else was asked. */
+		agreed: flag(),
+	},
+	(t) => [index("decisions_model").on(t.model)],
+);
+
 /** What each model call cost. */
 export const spending = sqliteTable(
 	"spending",

@@ -14,6 +14,7 @@ import type { Managed } from "../src/channels/manage.ts";
 import type { Connection } from "../src/db.ts";
 import { DeskStore } from "../src/desk/desk-store.ts";
 import { SINCE } from "../src/desk/intake.ts";
+import { BadChoice } from "../src/engine/ai.ts";
 import { asker } from "../src/engine/ask.ts";
 import { Memory } from "../src/memory/memory.ts";
 import { Search } from "../src/memory/search.ts";
@@ -76,7 +77,7 @@ function open(over: Partial<Managed> = {}) {
 		scripts: new Scripts(db),
 		skills: new Skills("/nowhere"),
 		spending: new Spending(db),
-		model: "M",
+		ai: { writer: { name: "M" }, info: async () => ({ mode: "off" }), change: async () => {} } as never,
 		accounts,
 		accountStore,
 		...over,
@@ -101,6 +102,7 @@ test("nothing here opens without the key", async () => {
 		"/scripts",
 		"/skills",
 		"/settings",
+		"/models",
 		"/costs",
 		"/profile",
 		"/plugins",
@@ -116,6 +118,7 @@ test("nothing here opens without the key", async () => {
 		"/accounts",
 		"/accounts/chat/sign-in",
 		"/profile",
+		"/models",
 	])
 		assert.equal((await http.request(`/api${path}`, body)).status, 403, path);
 });
@@ -343,7 +346,7 @@ test("costs: every model call counts, by day in Vietnam and by what it was for",
 	const models = createModels();
 	models.setProvider(faux.provider);
 	faux.setResponses([fauxAssistantMessage("{}")]);
-	const ask = asker(models, faux.getModel(), "k", (answer) => spending.add("check", answer));
+	const ask = asker(models, faux.getModel(), { apiKey: "k" }, (answer) => spending.add("check", answer));
 	await ask("a", "b");
 	const { engine } = setup(store, {
 		responses: [fauxAssistantMessage("Chào anh")],
@@ -357,4 +360,25 @@ test("costs: every model call counts, by day in Vietnam and by what it was for",
 		{ purpose: "check", counted: 1 },
 		{ purpose: "owner", counted: 1 },
 	]);
+});
+
+test("models: a choice is checked for its form, and what is wrong with it is said", async () => {
+	const changes: object[] = [];
+	const ai = {
+		writer: { name: "M" },
+		info: async () => ({ mode: "off" }),
+		change: async (change: { model: string }) => {
+			if (change.model === "bad") throw new BadChoice("Không có");
+			changes.push(change);
+		},
+	} as never;
+	const { get, post } = open({ ai });
+	assert.deepEqual([(await get("/settings")).model, (await get("/models")).mode], ["M", "off"]);
+	const change = { part: "decider", provider: "openai", model: "gpt-6-luna", key: " k ", account: "", mode: "try" };
+	assert.equal((await post("/models", change)).status, 200);
+	assert.deepEqual(changes, [{ part: "decider", provider: "openai", model: "gpt-6-luna", key: "k", mode: "try" }]);
+	const bad = await post("/models", { ...change, model: "bad" });
+	assert.deepEqual([bad.status, bad.said], [422, "Không có"]);
+	for (const wrong of [{ part: "x" }, { mode: "always" }, { key: 5 }, { model: undefined }])
+		assert.equal((await post("/models", { ...change, ...wrong })).status, 400, JSON.stringify(wrong));
 });

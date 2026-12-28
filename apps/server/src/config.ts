@@ -25,13 +25,9 @@ export function optionalSecret(name: string): string | undefined {
 }
 
 /** What is missing is for the owner to fix, so it is said plainly, without a stack trace. */
-function stop(reason: string): never {
+export function stop(reason: string): never {
 	console.error(reason);
 	process.exit(1);
-}
-
-function secret(name: string): string {
-	return optionalSecret(name) ?? stop(say().config.missing(name));
 }
 
 export interface HttpConfig {
@@ -77,5 +73,3 @@ function newApiToken(): string {
 	writeFileSync(secretPath("api-token"), `${token}\n`, { mode: 0o600 });
 	return token;
 }
-
-export const anthropicKey = () => secret("anthropic-api-key");

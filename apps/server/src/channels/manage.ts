@@ -3,6 +3,7 @@ import type {
 	CostInfo,
 	HeardList,
 	MemoryInfo,
+	ModelsInfo,
 	PluginInfo,
 	ProfileInfo,
 	ScheduleInfo,
@@ -17,6 +18,7 @@ import { follow } from "../accounts/following.ts";
 import type { Scripts } from "../box/scripts.ts";
 import type { DeskStore, Source } from "../desk/desk-store.ts";
 import { SKIPPED, skip } from "../desk/intake.ts";
+import { type Ai, BadChoice, isMode } from "../engine/ai.ts";
 import { say } from "../i18n/say.ts";
 import { checkDetail, classify, hideValues, MAX_DETAIL, MAX_LEN } from "../memory/guard.ts";
 import type { Memory } from "../memory/memory.ts";
@@ -43,7 +45,7 @@ export interface Managed {
 	spending: Spending;
 	accounts: Accounts;
 	accountStore: AccountStore;
-	model: string;
+	ai: Pick<Ai, "info" | "change" | "writer">;
 }
 
 const scheduleInfo = (s: Schedule): ScheduleInfo => ({
@@ -200,7 +202,35 @@ export function manageApi(m: Managed): Hono {
 	});
 	api.post("/scripts/:name/remove", async (c) => done(c, await m.scripts.remove(c.req.param("name"))));
 
-	api.get("/settings", (c) => c.json({ model: m.model } satisfies SettingsInfo));
+	api.get("/settings", (c) => c.json({ model: m.ai.writer.name } satisfies SettingsInfo));
+	api.get("/models", async (c) => c.json((await m.ai.info()) satisfies ModelsInfo));
+	/** Chooses the model for one part. It is tried out first, and a new key is kept only when that worked. */
+	api.post("/models", async (c) => {
+		const { part, provider, model, key, account, mode } = await body(c);
+		if (
+			(part !== "writer" && part !== "decider") ||
+			(mode !== undefined && !isMode(mode)) ||
+			![provider, model, key ?? "", account ?? ""].every((v) => typeof v === "string" && v.length <= 1000)
+		)
+			return c.json({ error: "body" }, 400);
+		const typed = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+		const secret = typed(key);
+		const owner = typed(account);
+		try {
+			await m.ai.change({
+				part,
+				provider: typed(provider),
+				model: typed(model),
+				...(secret ? { key: secret } : {}),
+				...(owner ? { account: owner } : {}),
+				...(mode === undefined ? {} : { mode }),
+			});
+		} catch (error) {
+			if (error instanceof BadChoice) return refuse(c, error.message);
+			throw error;
+		}
+		return c.json({ ok: true });
+	});
 	api.get("/profile", (c) => c.json(me() satisfies ProfileInfo));
 	/** Changes the fields that are given. */
 	api.post("/profile", async (c) => {

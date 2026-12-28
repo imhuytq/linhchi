@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { createModels, type Message } from "@earendil-works/pi-ai";
 import { type FauxResponseStep, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { type Connection, connect, migrate } from "../src/db.ts";
+import type { Answers, Decider, Mode, Outcome, Questions } from "../src/engine/decider.ts";
 import { Engine, type EngineOptions } from "../src/engine/engine.ts";
 import type { ApprovalCard, Channel } from "../src/plugin.ts";
 import { Store } from "../src/store.ts";
@@ -126,4 +127,32 @@ export async function until(check: () => boolean | Promise<boolean>, what = "con
 		await new Promise((r) => setTimeout(r, 10));
 	}
 	throw new Error(`timed out waiting for ${what}`);
+}
+
+/** A decision model. `says`: how likely yes is, or the option; what is not named here is in doubt. */
+export class FakeDecider implements Decider {
+	mode: Mode = "off";
+	says: Record<string, number | string> | Error = {};
+	readonly asked: { state: any; questions: Questions }[] = [];
+	readonly recorded: Outcome[] = [];
+	async decide(_purpose: string, state: object, questions: Questions): Promise<Answers> {
+		this.asked.push({ state, questions });
+		const { says } = this;
+		if (says instanceof Error) throw says;
+		return Object.fromEntries(
+			Object.entries(questions).map(([id, q]) => {
+				const said = says[id];
+				if (q.type === "bool") return [id, { type: "bool", probability: typeof said === "number" ? said : 0.5 }];
+				const options = Object.keys((q as { criteria: Record<string, string> }).criteria);
+				const choice = typeof said === "string" ? said : options[0]!;
+				const probabilities = Object.fromEntries(
+					options.map((o) => [o, o === choice && typeof said === "string" ? 1 : 0.1]),
+				);
+				return [id, { type: "choice", choice, probabilities, confidence: 1 }];
+			}),
+		);
+	}
+	async record(_purpose: string, outcomes: Outcome[]) {
+		this.recorded.push(...outcomes);
+	}
 }
