@@ -338,7 +338,15 @@ export function vi(calls: { self: string; owner: string }): Messages {
 		},
 		models: {
 			noKey: (provider) => `${provider} cần có khoá trước đã.`,
-			noAccount: (provider) => `${provider} cần mã tài khoản (Account ID): 32 ký tự, gồm 0–9 và a–f.`,
+			badDetail: (provider, id) =>
+				`${provider} cần ${
+					{
+						account: "mã tài khoản (Account ID): 32 ký tự, gồm 0–9 và a–f",
+						gateway: "mã gateway (Gateway ID): chữ, số, dấu - và _",
+						resource: "tên resource, chỉ phần trước .openai.azure.com",
+						region: "vùng, ví dụ ap-southeast-1",
+					}[id]
+				}.`,
 			failed: (provider, why) => `${Em} gọi thử thì ${provider} từ chối: ${why}`,
 		},
 		accounts: {

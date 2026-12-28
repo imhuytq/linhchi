@@ -374,11 +374,19 @@ test("models: a choice is checked for its form, and what is wrong with it is sai
 	} as never;
 	const { get, post } = open({ ai });
 	assert.deepEqual([(await get("/settings")).model, (await get("/models")).mode], ["M", "off"]);
-	const change = { part: "decider", provider: "openai", model: "gpt-6-luna", key: " k ", account: "", mode: "try" };
+	const choice = { part: "decider", provider: "openai", model: "gpt-6-luna", mode: "try" };
+	const change = { ...choice, key: " k ", details: { account: " a " } };
 	assert.equal((await post("/models", change)).status, 200);
-	assert.deepEqual(changes, [{ part: "decider", provider: "openai", model: "gpt-6-luna", key: "k", mode: "try" }]);
+	assert.deepEqual(changes, [{ ...choice, key: "k", details: { account: "a" } }]);
 	const bad = await post("/models", { ...change, model: "bad" });
 	assert.deepEqual([bad.status, bad.said], [422, "Không có"]);
-	for (const wrong of [{ part: "x" }, { mode: "always" }, { key: 5 }, { model: undefined }])
+	for (const wrong of [
+		{ part: "x" },
+		{ mode: "always" },
+		{ key: 5 },
+		{ model: undefined },
+		{ details: "a" },
+		{ details: { account: 5 } },
+	])
 		assert.equal((await post("/models", { ...change, ...wrong })).status, 400, JSON.stringify(wrong));
 });

@@ -1,3 +1,5 @@
+import type { ModelDetail } from "@linhchi/api";
+
 /** Every word on the page, in English. vi.ts has the same keys. */
 
 export interface Names {
@@ -22,6 +24,7 @@ export const en = ({ assistant }: Names) => ({
 	edit: "Edit",
 	add: "Add",
 	remove: "Delete",
+	find: "Find",
 	nothingFound: "Nothing found.",
 	removeForGood: "Delete for good",
 	gone: "This is no longer there",
@@ -281,10 +284,15 @@ export const en = ({ assistant }: Names) => ({
 		price: (usd: number) => `${usd} USD`,
 		prices: (input: number, output: number) => `In ${input} USD · Out ${output} USD`,
 		context: (tokens: string) => `Context ${tokens}`,
-		find: "Find a model",
 		key: (provider: string) => `${provider} key`,
 		stored: "Stored; fill in only to replace it",
-		account: "Account ID",
+		details: { account: "Account ID", gateway: "Gateway ID", resource: "Name of the resource", region: "Region" },
+		detailHints: {
+			resource: "What comes before .openai.azure.com. The deployment there has to be named like the model.",
+			region: "Such as ap-southeast-1.",
+		} as Partial<Record<ModelDetail, string>>,
+		keyed: "With a key",
+		others: "Others",
 		sent: (provider: string) =>
 			`What it decides about is sent to ${provider}: messages from Slack, what schedules look at, and new notes.`,
 		trying: "Trying it out…",

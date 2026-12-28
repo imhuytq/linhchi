@@ -1,5 +1,5 @@
 import { createContext, type ReactNode, useContext, useId, useState } from "react";
-import type { Key } from "react-aria-components";
+import { Autocomplete, type Key, useFilter } from "react-aria-components";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,12 +18,17 @@ import {
 	FieldLabel,
 	FieldTitle,
 } from "@/components/ui/field";
+import { Item, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item";
 import {
 	Select,
 	SelectContent,
+	SelectEmpty,
 	SelectGroup,
+	SelectInput,
 	SelectItem,
 	SelectLabel,
+	SelectList,
+	SelectPopover,
 	SelectTrigger,
 	SelectValue,
 } from "@/components/ui/select";
@@ -198,6 +203,71 @@ export function Find<T extends string>({
 						</ComboboxList>
 					</ComboboxContent>
 				</Combobox>
+			)}
+		</Field>
+	);
+}
+
+type Described = Option & { about?: string };
+/** One of many choices, with a search field above them. `about` is told below the name. */
+export function Search({
+	label,
+	hint,
+	value,
+	all,
+	onChange,
+}: {
+	label: string;
+	hint?: string | undefined;
+	value: string;
+	/** With `options` for choices that belong together. */
+	all: Described[] | { label: string; options: Described[] }[];
+	onChange: (value: string) => void;
+}) {
+	const { contains } = useFilter({ sensitivity: "base" });
+	const item = (o: Described) => (
+		<SelectItem key={o.value} id={o.value} textValue={o.label}>
+			{o.about ? (
+				<Item size="xs" className="p-0">
+					<ItemContent>
+						<ItemTitle>{o.label}</ItemTitle>
+						<ItemDescription>{o.about}</ItemDescription>
+					</ItemContent>
+				</Item>
+			) : (
+				o.label
+			)}
+		</SelectItem>
+	);
+	const groups = all.filter((g) => "options" in g && g.options.length > 0) as { label: string; options: Described[] }[];
+	const single = all.filter((o) => "value" in o);
+	return (
+		<Field label={label} hint={hint}>
+			{(id) => (
+				<Select
+					aria-label={label}
+					className="w-full"
+					value={value}
+					onChange={(key) => key !== null && onChange(String(key))}
+				>
+					<SelectTrigger id={id} className={cn(single.some((o) => o.about) && "data-[size=default]:h-auto")}>
+						<SelectValue />
+					</SelectTrigger>
+					<Autocomplete filter={contains}>
+						<SelectPopover className="flex flex-col">
+							<SelectInput aria-label={say().find} />
+							<SelectList renderEmptyState={() => <SelectEmpty>{say().nothingFound}</SelectEmpty>}>
+								{single.length > 0 && <SelectGroup aria-label={label}>{single.map(item)}</SelectGroup>}
+								{groups.map((g) => (
+									<SelectGroup key={g.label}>
+										<SelectLabel>{g.label}</SelectLabel>
+										{g.options.map(item)}
+									</SelectGroup>
+								))}
+							</SelectList>
+						</SelectPopover>
+					</Autocomplete>
+				</Select>
 			)}
 		</Field>
 	);

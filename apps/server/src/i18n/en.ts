@@ -1,5 +1,7 @@
 /** Everything a person may read, in English. vi.ts has the same keys. */
 
+import type { ModelDetail } from "@linhchi/api";
+
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 export const en = {
@@ -340,7 +342,15 @@ export const en = {
 	},
 	models: {
 		noKey: (provider: string) => `${provider} needs a key first.`,
-		noAccount: (provider: string) => `${provider} needs the account ID: 32 characters, 0 to 9 and a to f.`,
+		badDetail: (provider: string, id: ModelDetail) =>
+			`${provider} needs the ${
+				{
+					account: "account ID: 32 characters, 0 to 9 and a to f",
+					gateway: "gateway ID: letters, digits, - and _",
+					resource: "name of the resource, only what comes before .openai.azure.com",
+					region: "region, such as ap-southeast-1",
+				}[id]
+			}.`,
 		failed: (provider: string, why: string) => `I tried it and ${provider} refused: ${why}`,
 	},
 	accounts: {

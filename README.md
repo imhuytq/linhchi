@@ -13,7 +13,7 @@ You need Node 24. Clone the repository, and in its folder:
 3. `npm run web` builds the web interface. Repeat it when `apps/web/` changes.
 4. `npm start`, open http://127.0.0.1:8787 and paste the key (on a Mac: `pbcopy < secrets/api-token`).
 
-In **Settings** on the web you choose the models: one that writes (Anthropic, OpenAI, Google, Cloudflare or OpenRouter) and, if you like, a much cheaper one that only decides, such as Cloudflare Clef, OpenAI GPT-6 Luna, TypeSafe Jev or Gemini Decision. It sorts messages first, so that the other one reads fewer. **Try it out** lets both read everything and shows how often they agree.
+In **Settings** on the web you choose the models: one that writes (from Anthropic, OpenAI, Google, OpenRouter, Azure, Amazon Bedrock and some 35 other services, each with your own key) and, if you like, a much cheaper one that only decides, such as Cloudflare Clef, OpenAI GPT-6 Luna, TypeSafe Jev or Gemini Decision. It sorts messages first, so that the other one reads fewer. **Try it out** lets both read everything and shows how often they agree.
 
 Everything it remembers is in one SQLite file, `data/linhchi.db`, which it makes by itself. To keep a copy, stop the app and copy the folder `data`. Keep it on a disk of this computer, not on a network drive or in a synced folder. `LINHCHI_DATABASE` names another file.
 

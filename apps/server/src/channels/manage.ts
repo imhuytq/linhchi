@@ -64,6 +64,9 @@ const scheduleInfo = (s: Schedule): ScheduleInfo => ({
 	perDay: s.asks && !s.check_tool && s.cron ? runsPerDay(s.cron) : 0,
 });
 
+const isObject = (value: unknown): value is Record<string, unknown> =>
+	typeof value === "object" && value !== null && !Array.isArray(value);
+
 /** Schedules, memory, scripts, settings and costs. The same rules hold as when the owner asks for a change in a chat. */
 export function manageApi(m: Managed): Hono {
 	const api = new Hono();
@@ -206,23 +209,23 @@ export function manageApi(m: Managed): Hono {
 	api.get("/models", async (c) => c.json((await m.ai.info()) satisfies ModelsInfo));
 	/** Chooses the model for one part. It is tried out first, and a new key is kept only when that worked. */
 	api.post("/models", async (c) => {
-		const { part, provider, model, key, account, mode } = await body(c);
+		const { part, provider, model, key, details = {}, mode } = await body(c);
 		if (
 			(part !== "writer" && part !== "decider") ||
 			(mode !== undefined && !isMode(mode)) ||
-			![provider, model, key ?? "", account ?? ""].every((v) => typeof v === "string" && v.length <= 1000)
+			!isObject(details) ||
+			![provider, model, key ?? "", ...Object.values(details)].every((v) => typeof v === "string" && v.length <= 1000)
 		)
 			return c.json({ error: "body" }, 400);
 		const typed = (value: unknown) => (typeof value === "string" ? value.trim() : "");
 		const secret = typed(key);
-		const owner = typed(account);
 		try {
 			await m.ai.change({
 				part,
 				provider: typed(provider),
 				model: typed(model),
 				...(secret ? { key: secret } : {}),
-				...(owner ? { account: owner } : {}),
+				details: Object.fromEntries(Object.entries(details).map(([id, value]) => [id, typed(value)])),
 				...(mode === undefined ? {} : { mode }),
 			});
 		} catch (error) {
@@ -303,8 +306,6 @@ export function manageApi(m: Managed): Hono {
 			throw error;
 		}
 	};
-	const isObject = (value: unknown): value is Record<string, unknown> =>
-		typeof value === "object" && value !== null && !Array.isArray(value);
 	const short = (value: unknown, max: number) => (typeof value === "string" ? value.trim().slice(0, max) : "");
 
 	api.get("/plugins", async (c) => c.json({ plugins: await Promise.all(accounts.plugins.map(pluginInfo)) }));

@@ -5,16 +5,11 @@ import {
 	createModels,
 	type JsonObject,
 	type Model,
-	type Models,
+	type MutableModels,
 	type Provider,
 } from "@earendil-works/pi-ai";
-import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
-import { cloudflareWorkersAIProvider } from "@earendil-works/pi-ai/providers/cloudflare-workers-ai";
-import { googleProvider } from "@earendil-works/pi-ai/providers/google";
-import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
-import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
-import { typesafeProvider } from "@earendil-works/pi-ai/providers/typesafe";
-import type { ModelOption, ModelsInfo } from "@linhchi/api";
+import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
+import type { ModelDetail, ModelOption, ModelsInfo } from "@linhchi/api";
 import type { Vault } from "../accounts/vault.ts";
 import { say } from "../i18n/say.ts";
 import { log } from "../log.ts";
@@ -33,42 +28,39 @@ import {
 } from "./decider.ts";
 import type { EngineOptions } from "./engine.ts";
 
-interface ProviderEntry {
-	id: string;
-	title: string;
-	/** The file in secrets/ that holds the key. */
-	secret: string;
-	make(): Provider;
-	/** Its address holds the id of the owner's account. */
-	account?: true;
-}
-/** Who the models are from. Which models each one has, and what they cost, is for Pi to know. */
-const PROVIDERS: readonly ProviderEntry[] = [
-	{ id: "anthropic", title: "Anthropic", secret: "anthropic-api-key", make: anthropicProvider },
-	{ id: "openai", title: "OpenAI", secret: "openai-api-key", make: openaiProvider },
-	{ id: "google", title: "Google", secret: "google-api-key", make: googleProvider },
-	{
-		id: "cloudflare-workers-ai",
-		title: "Cloudflare Workers AI",
-		secret: "cloudflare-api-token",
-		make: cloudflareWorkersAIProvider,
-		account: true,
-	},
-	{ id: "typesafe", title: "TypeSafe", secret: "typesafe-api-key", make: typesafeProvider },
-	{ id: "openrouter", title: "OpenRouter", secret: "openrouter-api-key", make: openrouterProvider },
-];
+/** What some services need besides a key, by the name Pi knows it under. It becomes part of an address, so its form is checked. */
+const DETAILS: Record<ModelDetail, { env: string; form: RegExp }> = {
+	account: { env: "CLOUDFLARE_ACCOUNT_ID", form: /^[0-9a-f]{32}$/ },
+	gateway: { env: "CLOUDFLARE_GATEWAY_ID", form: /^[a-z0-9_-]{1,64}$/i },
+	resource: { env: "AZURE_OPENAI_RESOURCE_NAME", form: /^[a-z0-9][a-z0-9-]{0,62}$/i },
+	region: { env: "AWS_REGION", form: /^[a-z]{2}(-[a-z]+)+-\d$/ },
+};
+const NEEDS: Record<string, ModelDetail[]> = {
+	"cloudflare-workers-ai": ["account"],
+	"cloudflare-ai-gateway": ["account", "gateway"],
+	azure: ["resource"],
+	"amazon-bedrock": ["region"],
+};
+const needs = (provider: string) => NEEDS[provider] ?? [];
+/** The file in secrets/ that holds the key. */
+const secretOf = (provider: string) =>
+	provider === "cloudflare-workers-ai" ? "cloudflare-api-token" : `${provider}-api-key`;
+
+/** Who the models are from, which ones each has and what they cost is for Pi to know. Copilot has no keys, only a sign-in. */
+const allProviders = (): Provider[] => builtinProviders().filter((p) => p.auth.apiKey && p.id !== "github-copilot");
 
 interface Choice {
 	provider: string;
 	model: string;
 }
+type Details = Partial<Record<ModelDetail, string>>;
 /** What the owner chose. Keys are not here but in secrets/. */
 interface Chosen {
 	writer?: Choice;
 	decider?: Choice;
 	mode?: Mode;
 	/** By provider. */
-	accounts?: Record<string, string>;
+	details?: Record<string, Details>;
 }
 const CHOSEN = "models";
 
@@ -76,7 +68,7 @@ type Writer = Model<Api>;
 type DecisionModel = ClassifierModel<ClassifierApi>;
 interface Access {
 	apiKey: string;
-	env?: Record<string, string>;
+	env: Record<string, string>;
 }
 
 export interface ModelChange {
@@ -85,7 +77,7 @@ export interface ModelChange {
 	model: string;
 	/** Left out: the one that is stored. */
 	key?: string;
-	account?: string;
+	details?: Details;
 	mode?: Mode;
 }
 /** A choice that cannot be used, worded for the owner. */
@@ -98,36 +90,34 @@ export interface AiOptions {
 	decisions: Decisions;
 	/** Used until the owner chooses another. */
 	usual: Choice;
-	models?: Models;
 }
 
 const DECIDE_MS = 15_000;
 /** Characters of a token, on the safe side for Vietnamese. */
 const PER_TOKEN = 2.5;
 
-const allProviders = (): Models => {
-	const models = createModels({ identity: { userAgent: "short", attribution: null } });
-	for (const p of PROVIDERS) models.setProvider(p.make());
-	return models;
-};
-
 /** The two models the owner chose: one that writes, for every answer and text, and perhaps one that only decides. */
 export class Ai implements Decider {
 	readonly #o: AiOptions;
-	readonly #models: Models;
+	readonly #models: MutableModels = createModels({ identity: { userAgent: "short", attribution: null } });
 	readonly #keys = new Map<string, string>();
 	#chosen: Chosen;
 
 	private constructor(options: AiOptions, chosen: Chosen) {
 		this.#o = options;
-		this.#models = options.models ?? allProviders();
+		for (const p of allProviders()) this.#models.setProvider(p);
 		this.#chosen = chosen;
 	}
 
 	static async open(options: AiOptions): Promise<Ai> {
-		const ai = new Ai(options, (await options.store.setting<Chosen>(CHOSEN)) ?? {});
-		for (const { id, secret } of PROVIDERS) {
-			const key = await options.vault.key(secret);
+		// Until December 2026 only the account id at Cloudflare was kept, by itself.
+		const { accounts, ...chosen } =
+			(await options.store.setting<Chosen & { accounts?: Record<string, string> }>(CHOSEN)) ?? {};
+		for (const [id, account] of Object.entries(accounts ?? {}))
+			chosen.details = { [id]: { account }, ...chosen.details };
+		const ai = new Ai(options, chosen);
+		for (const { id } of ai.#models.getProviders()) {
+			const key = await options.vault.key(secretOf(id));
 			if (key) ai.#keys.set(id, key);
 		}
 		return ai;
@@ -137,7 +127,7 @@ export class Ai implements Decider {
 	problem(): string | undefined {
 		const { provider, model } = this.#writerChoice;
 		if (!this.#models.getModel(provider, model)) return say().config.model(model);
-		return this.#keys.has(provider) ? undefined : say().config.missing(entry(provider)!.secret);
+		return this.#keys.has(provider) ? undefined : say().config.missing(secretOf(provider));
 	}
 
 	get #writerChoice(): Choice {
@@ -164,8 +154,7 @@ export class Ai implements Decider {
 	#access(provider: string): Access {
 		const apiKey = this.#keys.get(provider);
 		if (!apiKey) throw new Error("No key for this model");
-		const account = this.#chosen.accounts?.[provider];
-		return { apiKey, ...(account ? { env: { CLOUDFLARE_ACCOUNT_ID: account } } : {}) };
+		return { apiKey, env: environment(provider, this.#chosen.details?.[provider]) };
 	}
 
 	readonly stream: EngineOptions["streamFn"] = (model, context, options) =>
@@ -218,11 +207,11 @@ export class Ai implements Decider {
 				context: m.contextWindow,
 			}));
 		return {
-			providers: PROVIDERS.map((p) => ({
+			providers: this.#models.getProviders().map((p) => ({
 				id: p.id,
-				title: p.title,
+				title: p.name,
 				hasKey: this.#keys.has(p.id),
-				account: p.account ? (this.#chosen.accounts?.[p.id] ?? "") : null,
+				details: needs(p.id).map((id) => ({ id, value: this.#chosen.details?.[p.id]?.[id] ?? "" })),
 				writers: options(this.#models.getModels(p.id)),
 				deciders: options(this.#models.getModelsOfType("classifier", p.id)),
 			})),
@@ -237,7 +226,7 @@ export class Ai implements Decider {
 	async change(change: ModelChange): Promise<void> {
 		const words = say().models;
 		const { part, provider } = change;
-		const from = entry(provider);
+		const from = this.#models.getProvider(provider);
 		if (part === "decider" && change.mode === "off") return this.#save({ ...this.#chosen, mode: "off" });
 		const model =
 			part === "writer"
@@ -245,26 +234,30 @@ export class Ai implements Decider {
 				: this.#models.getModelOfType("classifier", provider, change.model);
 		if (!from || !model) throw new BadChoice(say().config.model(change.model));
 		const apiKey = change.key || this.#keys.get(provider);
-		if (!apiKey) throw new BadChoice(words.noKey(from.title));
-		const account = change.account || this.#chosen.accounts?.[provider];
-		if (from.account && !/^[0-9a-f]{32}$/.test(account ?? "")) throw new BadChoice(words.noAccount(from.title));
+		if (!apiKey) throw new BadChoice(words.noKey(from.name));
+		const details: Details = {};
+		for (const id of needs(provider)) {
+			const value = change.details?.[id] || this.#chosen.details?.[provider]?.[id];
+			if (!value || !DETAILS[id].form.test(value)) throw new BadChoice(words.badDetail(from.name, id));
+			details[id] = value;
+		}
 
-		const access: Access = { apiKey, ...(from.account ? { env: { CLOUDFLARE_ACCOUNT_ID: account! } } : {}) };
+		const access: Access = { apiKey, env: environment(provider, details) };
 		const why =
 			part === "writer"
 				? await this.#tryWriter(model as Writer, access)
 				: await this.#tryDecider(model as DecisionModel, access);
 		if (why !== undefined)
-			throw new BadChoice(words.failed(from.title, line(hideSecrets(why).replaceAll(apiKey, "…"), 300)));
+			throw new BadChoice(words.failed(from.name, line(hideSecrets(why).replaceAll(apiKey, "…"), 300)));
 
 		if (change.key) {
-			await this.#o.vault.setKey(from.secret, change.key);
+			await this.#o.vault.setKey(secretOf(provider), change.key);
 			this.#keys.set(provider, change.key);
 		}
 		const choice = { provider, model: change.model };
 		await this.#save({
 			...this.#chosen,
-			...(from.account ? { accounts: { ...this.#chosen.accounts, [provider]: account! } } : {}),
+			...(needs(provider).length > 0 ? { details: { ...this.#chosen.details, [provider]: details } } : {}),
 			...(part === "writer"
 				? { writer: choice }
 				: { decider: choice, mode: change.mode ?? this.#chosen.mode ?? "try" }),
@@ -302,5 +295,6 @@ export class Ai implements Decider {
 	}
 }
 
-const entry = (provider: string) => PROVIDERS.find((p) => p.id === provider);
+const environment = (provider: string, details: Details = {}): Record<string, string> =>
+	Object.fromEntries(needs(provider).map((id) => [DETAILS[id].env, details[id] ?? ""]));
 export const isMode = (value: unknown): value is Mode => MODES.includes(value as Mode);

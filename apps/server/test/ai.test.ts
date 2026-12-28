@@ -18,7 +18,7 @@ const QUESTIONS = {
 
 let base: Awaited<ReturnType<typeof database>>;
 let secrets: string;
-let calls: { url: string; auth: string | null; body: any }[];
+let calls: { url: string; auth: string | null; headers: Headers; body: any }[];
 let refuse: boolean;
 beforeEach(async () => {
 	base = await database();
@@ -29,7 +29,7 @@ beforeEach(async () => {
 	mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
 		const request = new Request(input, init);
 		const body = JSON.parse(await request.text());
-		calls.push({ url: request.url, auth: request.headers.get("authorization"), body });
+		calls.push({ url: request.url, auth: request.headers.get("authorization"), headers: request.headers, body });
 		if (refuse) return Response.json({ success: false, errors: [{ message: `No such key ${KEY}` }] }, { status: 401 });
 		if (request.url.endsWith("/v1/decisions")) {
 			const answers = body.questions.map((q: any) =>
@@ -101,8 +101,8 @@ test("every service that decides is reached at its own address, with the key and
 		["openrouter", "google/gemini-decision-2", "openrouter.ai/api/v1/systemone"],
 	] as const) {
 		const ai = await open();
-		const account = provider === "cloudflare-workers-ai" ? { account: ACCOUNT } : {};
-		await ai.change({ part: "decider", provider, model, key: KEY, mode: "on", ...account });
+		const details = provider === "cloudflare-workers-ai" ? { account: ACCOUNT } : {};
+		await ai.change({ part: "decider", provider, model, key: KEY, mode: "on", details });
 		assert.equal(ai.mode, "on", provider);
 		const answers = await ai.decide("requests", { text: "chào" }, QUESTIONS);
 		assert.deepEqual(
@@ -137,17 +137,17 @@ test("a choice counts only once it was tried, survives a restart, and never show
 			},
 		);
 	assert.match(await wrong({}), /khoá/);
-	assert.match(await wrong({ key: KEY, account: "../x" }), /Account ID/);
-	assert.match(await wrong({ key: KEY, account: ACCOUNT, model: "clef-9" }), /clef-9/);
+	assert.match(await wrong({ key: KEY, details: { account: "../x" } }), /Account ID/);
+	assert.match(await wrong({ key: KEY, details: { account: ACCOUNT }, model: "clef-9" }), /clef-9/);
 	assert.equal(calls.length, 0);
 	refuse = true;
-	const why = await wrong({ key: KEY, account: ACCOUNT });
+	const why = await wrong({ key: KEY, details: { account: ACCOUNT } });
 	assert.match(why, /từ chối/);
 	assert.ok(!why.includes(KEY), "services may repeat the key");
 	assert.deepEqual([readdirSync(secrets), ai.mode], [[], "off"]);
 
 	refuse = false;
-	await ai.change({ ...clef, key: KEY, account: ACCOUNT });
+	await ai.change({ ...clef, key: KEY, details: { account: ACCOUNT } });
 	const file = join(secrets, "cloudflare-api-token");
 	assert.deepEqual([readFileSync(file, "utf8"), statSync(file).mode & 0o777], [`${KEY}\n`, 0o600]);
 	const again = await open();
@@ -156,10 +156,63 @@ test("a choice counts only once it was tried, survives a restart, and never show
 	assert.ok(!JSON.stringify(info).includes(KEY));
 	assert.deepEqual(info.decider, { provider: clef.provider, model: clef.model });
 	const from = info.providers.find((p) => p.id === clef.provider)!;
-	assert.deepEqual([from.hasKey, from.account], [true, ACCOUNT]);
+	assert.deepEqual([from.hasKey, from.details], [true, [{ id: "account", value: ACCOUNT }]]);
 	const before = calls.length;
 	await again.change({ ...clef, mode: "off" });
 	assert.deepEqual([again.mode, calls.length], ["off", before], "turning it off needs no call");
+});
+
+test("every service of Pi that takes a key can be chosen, with what else it needs", async () => {
+	const ai = await open();
+	const { providers } = await ai.info();
+	assert.ok(providers.length > 35);
+	assert.ok(providers.every((p) => p.writers.length + p.deciders.length > 0));
+	// These have only a sign-in, which there is no screen for.
+	for (const id of ["openai-codex", "github-copilot"]) assert.ok(!providers.some((p) => p.id === id), id);
+
+	refuse = true;
+	const why = (provider: string, details = {}) => {
+		const model = providers.find((p) => p.id === provider)!.writers[0]!.id;
+		return ai.change({ part: "writer", provider, model, key: KEY, details }).then(
+			() => assert.fail("accepted"),
+			(error) => {
+				assert.ok(error instanceof BadChoice, String(error));
+				return error.message;
+			},
+		);
+	};
+	for (const [provider, details, url, header, sent] of [
+		["groq", {}, "https://api.groq.com/", "authorization", `Bearer ${KEY}`],
+		["google-vertex", {}, "https://aiplatform.googleapis.com/", "x-goog-api-key", KEY],
+		["azure", { resource: "mine" }, "https://mine.openai.azure.com/", "api-key", KEY],
+		[
+			"cloudflare-ai-gateway",
+			{ account: ACCOUNT, gateway: "home" },
+			`https://gateway.ai.cloudflare.com/v1/${ACCOUNT}/home/`,
+			"cf-aig-authorization",
+			`Bearer ${KEY}`,
+		],
+	] as const) {
+		assert.match(await why(provider, details), /từ chối/);
+		const { url: called, headers } = calls.at(-1)!;
+		assert.ok(called.startsWith(url), called);
+		assert.equal(headers.get(header), sent, provider);
+	}
+
+	// They become part of the address that the key is sent to.
+	const before = calls.length;
+	assert.match(await why("azure"), /resource/);
+	assert.match(await why("azure", { resource: "evil.example/x" }), /resource/);
+	assert.match(await why("cloudflare-ai-gateway", { account: ACCOUNT, gateway: "../x" }), /Gateway ID/);
+	assert.match(await why("amazon-bedrock", { region: "evil.example#" }), /vùng/);
+	assert.equal(calls.length, before);
+	assert.deepEqual(readdirSync(secrets), []);
+});
+
+test("the account id of the first version is still known", async () => {
+	await base.store.setSetting("models", { mode: "on", accounts: { "cloudflare-workers-ai": ACCOUNT } });
+	const from = (await (await open()).info()).providers.find((p) => p.id === "cloudflare-workers-ai")!;
+	assert.deepEqual(from.details, [{ id: "account", value: ACCOUNT }]);
 });
 
 test("what is too long for the model is not sent, as it might be cut off without a word", async () => {
