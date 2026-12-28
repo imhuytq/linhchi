@@ -47,16 +47,16 @@ export type BotReview = typeof botReviews.$inferSelect;
 export type Draft = typeof drafts.$inferSelect;
 export type Habit = typeof habits.$inferSelect;
 
-const { checked_at: _checked, closed_at: _closed, ...ITEM } = getTableColumns(items);
+const { checked_at: _checked, ...ITEM } = getTableColumns(items);
 /** The columns of a request, without what only the reminders need. */
 export const itemColumns = ITEM;
-export type Item = Omit<typeof items.$inferSelect, "checked_at" | "closed_at">;
+export type Item = Omit<typeof items.$inferSelect, "checked_at">;
 /** Where something was written. */
 export type Source = Pick<Item, "account" | "channel" | "message_ts" | "thread_ts">;
 export type NewHeard = Omit<typeof heard.$inferSelect, "id">;
 export type NewItem = Omit<
 	Item,
-	"id" | "state" | "outcome" | "card_home" | "card_ref" | "reminders" | "waits_on" | "promised" | "detail"
+	"id" | "state" | "outcome" | "closed_at" | "card_home" | "card_ref" | "reminders" | "waits_on" | "promised" | "detail"
 >;
 
 /** The timestamp just before `ts`. */

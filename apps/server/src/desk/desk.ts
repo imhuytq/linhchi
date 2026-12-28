@@ -317,8 +317,8 @@ export class Desk {
 	}
 
 	/** What was settled or noted in a channel; 0: in the main conversation. */
-	recent(topicId: number): ClosedRequest[] {
-		return recent(this.#desk, topicId);
+	recent(topicId: number): Promise<ClosedRequest[]> {
+		return recent(this.#desk, this.#cards, topicId);
 	}
 
 	/** Where a request could go instead. */

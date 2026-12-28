@@ -241,7 +241,7 @@ export function createHttp(
 			typeof value === "string" && value.trim().length <= max ? value.trim().replace(/\s+/g, " ") : undefined;
 		api.get("/topics", async (c) => c.json(await desk.topics()));
 		/** 0: the main conversation. */
-		api.get("/topics/:id/recent", (c) => c.json({ recent: desk.recent(number(c)) }));
+		api.get("/topics/:id/recent", async (c) => c.json({ recent: await desk.recent(number(c)) }));
 		api.post("/topics", async (c) => {
 			const given = await body(c);
 			const [title, about] = [text(given.title, 60), text(given.about ?? "", 300)];

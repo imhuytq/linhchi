@@ -1033,7 +1033,10 @@ test("the web page shows the same requests, presses the same buttons and sends t
 	await post("/desk/press", { data: "item:done:1" });
 	assert.equal(((await get("/desk")) as DeskInfo).requests.length, 0);
 	const recent = async (id: number) => ((await get(`/topics/${id}/recent`)) as { recent: ClosedRequest[] }).recent;
-	assert.equal((await recent(1))[0]!.outcome, "anh báo xong");
+	const [closed] = await recent(1);
+	assert.equal(closed!.outcome, "anh báo xong");
+	// All that the card showed is still there to look up.
+	assert.ok(closed!.excerpt && closed!.place && closed!.closedAt && closed!.links.length > 0, JSON.stringify(closed));
 	assert.deepEqual(await recent(0), []);
 	await post("/topics/1", { closed: true });
 	assert.equal((await list()).topics[0]!.closed, true);

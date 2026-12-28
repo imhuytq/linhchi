@@ -90,6 +90,7 @@ export const vi = ({ assistant, self: em, owner: anh }: Names): ReturnType<typeo
 			waitsOn: (person) => `Đang chờ ${person}`,
 			promised: `${Anh} đã trả lời và hứa làm nốt việc này`,
 			urgent: "Gấp",
+			closed: (time) => `đóng lúc ${time}`,
 			unclear: (person) => `${Em} chưa rõ ${person} nói về cái gì.`,
 			basis: (basis) => `${Em} đoán vậy vì: ${basis}`,
 			whichTopic: "Việc này thuộc kênh nào?",

@@ -59,13 +59,20 @@ export async function choices(desk: DeskStore, cards: Cards, id: number): Promis
 }
 
 /** What was settled or only noted in a channel, or in the main conversation. */
-export const recent = (desk: DeskStore, topicId: number): ClosedRequest[] =>
-	desk.recent(topicId, 30).map((i) => ({
-		id: i.id,
-		kind: i.kind,
-		summary: i.summary,
-		from: i.asked_by,
-		at: i.created_at.toISOString(),
-		done: i.state !== "dropped",
-		outcome: i.kind === "note" ? "" : (i.outcome ?? ""),
-	}));
+export const recent = (desk: DeskStore, cards: Cards, topicId: number): Promise<ClosedRequest[]> =>
+	Promise.all(
+		desk.recent(topicId, 30).map(async (i) => ({
+			id: i.id,
+			kind: i.kind,
+			summary: i.summary,
+			detail: i.detail,
+			excerpt: i.excerpt,
+			from: i.asked_by,
+			place: i.place_label,
+			at: i.created_at.toISOString(),
+			closedAt: i.closed_at?.toISOString() ?? null,
+			done: i.state !== "dropped",
+			outcome: i.kind === "note" ? "" : (i.outcome ?? ""),
+			links: await cards.links(i),
+		})),
+	);

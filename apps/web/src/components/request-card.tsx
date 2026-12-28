@@ -1,6 +1,7 @@
-import { ExternalLinkIcon, FlameIcon, MessageSquareIcon } from "lucide-react";
+import { FlameIcon, MessageSquareIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
+import { Links } from "@/components/links";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -105,22 +106,7 @@ export function RequestCard({
 					{line}
 				</p>
 			))}
-			{r.links.length > 0 && (
-				<div className="flex flex-wrap gap-x-4 gap-y-1">
-					{r.links.map((link) => (
-						<a
-							key={link.url}
-							href={link.url}
-							target="_blank"
-							rel="noopener noreferrer"
-							className="inline-flex items-center gap-1 underline underline-offset-3"
-						>
-							{link.label}
-							<ExternalLinkIcon className="size-3.5" aria-hidden />
-						</a>
-					))}
-				</div>
-			)}
+			<Links links={r.links} />
 			{r.drafts.map((draft) => (
 				<Draft key={draft.id} draft={draft} />
 			))}

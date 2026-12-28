@@ -113,10 +113,17 @@ export interface ClosedRequest {
 	id: number;
 	kind: RequestInfo["kind"];
 	summary: string;
+	detail: string;
+	/** Word for word what was written. */
+	excerpt: string;
 	from: string;
+	place: string;
 	at: string;
+	/** null: only noted, so there was nothing to close. */
+	closedAt: string | null;
 	done: boolean;
 	outcome: string;
+	links: RequestInfo["links"];
 }
 export interface DeskInfo {
 	/** Whether messages of other people are read at all. */

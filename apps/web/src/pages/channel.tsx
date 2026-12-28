@@ -1,11 +1,13 @@
-import { ArrowLeftIcon, CheckIcon, LightbulbIcon, PencilIcon, Trash2Icon } from "lucide-react";
+import { ArrowLeftIcon, CheckIcon, LightbulbIcon, PencilIcon, StickyNoteIcon, Trash2Icon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 import { ApprovalCard, answeredEntries } from "@/components/approval-card";
 import { ChannelForm } from "@/components/channel-form";
 import { Chat, type Entry } from "@/components/chat";
+import { Links } from "@/components/links";
 import { Page, Problem, Quiet } from "@/components/page";
+import { Past } from "@/components/past";
 import { RequestCard } from "@/components/request-card";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -50,18 +52,18 @@ const Label = ({ topic }: { topic: TopicInfo }) => (
 );
 
 const Settled = ({ request: r }: { request: ClosedRequest }) => (
-	<p className="outside flex gap-2 text-xs text-muted-foreground">
-		{r.kind !== "note" &&
-			(r.done ? (
-				<CheckIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-			) : (
-				<Trash2Icon className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-			))}
-		<span className="min-w-0">
-			{r.summary} · {r.from} · {when(r.at)}
-			{r.outcome && ` · ${r.outcome}`}
-		</span>
-	</p>
+	<Past
+		icon={r.kind === "note" ? <StickyNoteIcon /> : r.done ? <CheckIcon /> : <Trash2Icon />}
+		title={[r.summary, r.outcome].filter(Boolean).join(" · ")}
+	>
+		{r.excerpt && <blockquote className="outside border-s-2 ps-3 text-muted-foreground">{r.excerpt}</blockquote>}
+		{r.detail && <p className="outside">{r.detail}</p>}
+		<Links links={r.links} />
+		<p className="outside text-muted-foreground">
+			R{r.id} · {[r.from, r.place, when(r.at)].filter(Boolean).join(" · ")}
+			{r.closedAt && ` · ${say().request.closed(when(r.closedAt))}`}
+		</p>
+	</Past>
 );
 
 function Proposal({ idea }: { idea: TopicList["proposals"][number] }) {

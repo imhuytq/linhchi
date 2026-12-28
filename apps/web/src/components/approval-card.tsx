@@ -2,18 +2,10 @@ import { CheckIcon, ChevronDownIcon, HourglassIcon, TriangleAlertIcon, XIcon } f
 import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import type { Entry } from "@/components/chat";
+import { Past } from "@/components/past";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { CodeBlock, CodeBlockContent, CodeBlockLine } from "@/components/ui/code-block";
-import {
-	Trace,
-	TraceCollapsible,
-	TraceCollapsibleContent,
-	TraceCollapsibleTrigger,
-	TraceIcon,
-	TraceLine,
-	TraceTitle,
-} from "@/components/ui/trace";
 import { say } from "@/i18n/say";
 import { ApiError } from "@/lib/api";
 import { type ApprovalInfo, useDecide, useDiff } from "@/lib/data";
@@ -80,29 +72,13 @@ function Answered({ approval: a, from }: { approval: ApprovalInfo; from?: ReactN
 	const { title, node } = partsOf(a);
 	const Icon = ICONS[a.state];
 	return (
-		<Trace>
-			<TraceCollapsible>
-				<TraceCollapsibleTrigger>
-					<TraceLine>
-						<TraceIcon>
-							<Icon />
-						</TraceIcon>
-						<TraceTitle className="outside text-start">
-							{say().approvals.states[a.state]}: {title}
-						</TraceTitle>
-					</TraceLine>
-				</TraceCollapsibleTrigger>
-				<TraceCollapsibleContent>
-					<div className="flex flex-col gap-2 ps-6 text-xs">
-						{node}
-						<p className="text-muted-foreground">
-							{when(a.answeredAt ?? a.at)}
-							{from && <> · {from}</>}
-						</p>
-					</div>
-				</TraceCollapsibleContent>
-			</TraceCollapsible>
-		</Trace>
+		<Past icon={<Icon />} title={`${say().approvals.states[a.state]}: ${title}`}>
+			{node}
+			<p className="text-muted-foreground">
+				{when(a.answeredAt ?? a.at)}
+				{from && <> · {from}</>}
+			</p>
+		</Past>
 	);
 }
 
