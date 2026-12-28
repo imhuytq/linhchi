@@ -176,6 +176,7 @@ test("failures are told, a stop ends the run, and work goes on when the reader l
 	const wrong = await run(a);
 	assert.deepEqual([wrong.last.type, wrong.last.code], ["RUN_ERROR", "model"]);
 	assert.ok(!JSON.stringify(wrong.events).includes("overloaded"));
+	assert.equal(JSON.stringify(wrong.events).split("chưa gọi được model").length, 2, "told once");
 
 	const b = agent("chat-2");
 	b.addMessage({ id: "u1", role: "user", content: "đọc" });

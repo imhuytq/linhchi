@@ -192,6 +192,17 @@ export class Store {
 		return row!.id;
 	}
 
+	/** What a conversation ends with, when no model and nobody else wrote it. */
+	async lastNotice(threadId: string): Promise<string | undefined> {
+		const [last] = await this.db
+			.select({ origin: messages.origin, text: sql<string>`payload->'content'->0->>'text'` })
+			.from(messages)
+			.where(eq(messages.thread_id, threadId))
+			.orderBy(desc(messages.id))
+			.limit(1);
+		return last?.origin === "notice" ? last.text : undefined;
+	}
+
 	/** Notices shown since the model last saw a message. */
 	async unseenNotices(threadId: string): Promise<string[]> {
 		const last = this.db

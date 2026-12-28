@@ -49,6 +49,7 @@ export const en = {
 		broken: "Something went wrong on my side and I could not handle this. Please write again in a few minutes.",
 		tooManySteps: (steps: number) =>
 			`I stopped after ${steps} steps so as not to run on forever. Write “continue” if you want me to go on.`,
+		tooLong: "The answer got too long and was cut off here. Write “continue” for the rest.",
 		modelFailed: "I could not reach the model, so this stopped halfway. Write “continue” and I will try again.",
 	},
 	skills: {

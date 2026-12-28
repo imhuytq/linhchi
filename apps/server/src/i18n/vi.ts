@@ -50,6 +50,7 @@ export function vi(calls: { self: string; owner: string }): Messages {
 			broken: `${Em} gặp lỗi nội bộ nên chưa xử lý được. ${Anh} nhắn lại giúp ${em} sau ít phút.`,
 			tooManySteps: (steps) =>
 				`${Em} dừng lại sau ${steps} bước để tránh chạy quá đà. ${Anh} nhắn “tiếp tục” nếu muốn ${em} làm tiếp.`,
+			tooLong: `Câu trả lời dài quá nên bị cắt ở đây. ${Anh} nhắn “tiếp tục” để ${em} viết nốt.`,
 			modelFailed: `${Em} chưa gọi được model nên việc này dừng giữa chừng. ${Anh} nhắn “tiếp tục” để ${em} thử lại.`,
 		},
 		skills: {

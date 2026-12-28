@@ -72,12 +72,16 @@ export class Outbox {
 		this.#emit({ type: "message", thread: threadId, id: await this.#store.addNotice(threadId, text) });
 	}
 
-	/** Shows a remark of the system. It is not part of the conversation and is not tried again. */
+	/** Tells wherever the conversation is shown why work in it stopped. Must not reject: something went wrong already. */
 	async say(threadId: string, text: string): Promise<void> {
-		await this.#show(async () => {
-			const home = await this.home(threadId);
-			if (home) await this.#channel.deliver(home, text);
-		});
+		try {
+			// Trying again without getting any further is no news.
+			if (text === (await this.#store.lastNotice(threadId))) return;
+			await this.addNotice(threadId, text);
+			await this.deliverPending(threadId);
+		} catch (error) {
+			log("notice.failed", { thread: threadId, error: errorKind(error) });
+		}
 	}
 
 	async deliverPending(threadId: string): Promise<void> {

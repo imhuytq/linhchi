@@ -55,9 +55,11 @@ type Row =
 function rowsOf(messages: MessageInfo[], entries: Entry[]): Row[] {
 	const rows: Row[] = [];
 	const waiting = entries.toSorted((a, b) => a.at.localeCompare(b.at));
-	for (const m of messages) {
+	for (const [i, m] of messages.entries()) {
 		while (waiting[0] && waiting[0].at < m.at) rows.push({ kind: "entry", entry: waiting.shift()! });
-		if (m.text.trim() || m.failed) rows.push({ kind: "message", message: m });
+		// Why it was cut off is told right after it.
+		const isTold = messages[i + 1]?.origin === "notice";
+		if (m.text.trim() || (m.failed && !isTold)) rows.push({ kind: "message", message: m });
 		if (m.tools.length === 0) continue;
 		const last = rows.at(-1);
 		if (last?.kind === "steps") last.tools.push(...m.tools);

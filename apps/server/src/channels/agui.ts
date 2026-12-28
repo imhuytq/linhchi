@@ -107,6 +107,8 @@ class Teller {
 	#open: { id: string; sent: string } | undefined;
 	/** How the last message of the assistant ended. */
 	stop: string | undefined;
+	/** Why the work broke off, when it did. */
+	failure: RunError | undefined;
 
 	writing(text: string): AgEvent[] {
 		const events: AgEvent[] = [];
@@ -139,6 +141,12 @@ class Teller {
 			];
 		if (payload.role !== "assistant" || origin === "summary") return [];
 		if (origin === "notice") {
+			const { modelFailed, broken } = say().engine;
+			// Told at the end of the run instead.
+			if (text === modelFailed || text === broken) {
+				this.failure = new RunError(text === broken ? "broken" : "model", text);
+				return [];
+			}
 			const messageId = `m${id}`; // apart from the message being written
 			return [
 				{ type: "TEXT_MESSAGE_START", messageId, role: "assistant" },
@@ -263,6 +271,7 @@ async function* run(app: Parts, input: Input, mailbox: Mailbox): AsyncGenerator<
 			}
 		}
 	yield* teller.close();
+	if (teller.failure) throw teller.failure;
 	if (teller.stop === "error") throw new RunError("model", say().engine.modelFailed);
 	const interrupts = await waiting();
 	const end = { type: "RUN_FINISHED" as const, threadId, runId };

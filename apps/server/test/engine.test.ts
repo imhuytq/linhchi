@@ -260,6 +260,8 @@ test("a run cut off during a read continues after a restart, but not forever", a
 		runs += next.requests.length;
 	}
 	assert.equal(runs, 3);
+	const told = (await store.history(T, Number.MAX_SAFE_INTEGER, 9)).filter((m) => m.origin === "notice");
+	assert.deepEqual([told.length, /khởi động lại/.test(told[0]!.text)], [1, true]);
 });
 
 test("an answer that could not be sent is kept and sent later", async () => {
@@ -296,6 +298,47 @@ test("a model failure stops the thread until the next message", async () => {
 	await engine.receive(T, "u2", "tiếp tục");
 	await engine.idle();
 	assert.equal(channel.texts()[1], "Được rồi");
+	assert.match(lastText(requests[1]!), /<notice>\n.*chưa gọi được model/, "the model knows that it stopped");
+});
+
+test("why work stopped is told without a chat app too, and only once", async () => {
+	const web = await store.createThread(null);
+	const { engine, requests } = setup(store, {
+		maxTurns: 2,
+		coreTools: [tool("s__read", "read")],
+		responses: [
+			useTool("s__read"),
+			useTool("s__read"),
+			say("Dài", { stopReason: "length" }),
+			say([], { stopReason: "error", errorMessage: "overloaded" }),
+		],
+	});
+	const told = async () =>
+		(await store.history(web, Number.MAX_SAFE_INTEGER, 20))
+			.reverse()
+			.flatMap((m) => (m.origin === "notice" ? [m.text] : []));
+	for (const [key, why] of [
+		["u1", /sau 2 bước/],
+		["u2", /bị cắt/],
+		["u3", /chưa gọi được model/],
+	] as const) {
+		await engine.receive(web, key, "làm đi");
+		await engine.idle();
+		assert.match((await told()).at(-1)!, why);
+	}
+	assert.deepEqual([(await told()).length, requests.length], [3, 4]);
+
+	// The same trouble again and again, such as a full disk, is one message.
+	const broken = setup(store, {
+		persona: () => {
+			throw new Error("broken");
+		},
+	});
+	await broken.engine.receive(web, "u4", "nữa");
+	await broken.engine.idle();
+	broken.engine.kick(web);
+	await broken.engine.idle();
+	assert.deepEqual([(await told()).length, /lỗi nội bộ/.test((await told()).at(-1)!)], [4, true]);
 });
 
 test("a long conversation is summarised; the full one stays in the database", async () => {

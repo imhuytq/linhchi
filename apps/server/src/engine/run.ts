@@ -305,6 +305,7 @@ export class Run {
 			return "short";
 		}
 		if (signal.aborted || this.#gated.size > 0) return "short";
+		if (last.stopReason === "length") await this.#outbox.say(threadId, say().engine.tooLong);
 		await this.#store.setResumes(threadId, 0);
 		const usual =
 			origin === "owner" ? (this.#o.compactAtTokens ?? 100_000) : (this.#o.backgroundCompactAtTokens ?? BACKGROUND);
