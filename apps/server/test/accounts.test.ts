@@ -257,7 +257,9 @@ test("an inbox that tells by itself is listened to only while it is followed", a
 			stop: () => void log.push("desk off"),
 		},
 		notify: async () => {},
+		paused: () => paused,
 	});
+	let paused = false;
 	const now = Date.now();
 	await following.tick(new Date(now));
 	await rows.setState("thing", SINCE, "2020-01-01T00:00:00Z");
@@ -265,8 +267,13 @@ test("an inbox that tells by itself is listened to only while it is followed", a
 	assert.equal(await rows.state("thing", SINCE), null, "what was written while it was off stays unread");
 	for (const seconds of [15, 30, 76]) await following.tick(new Date(now + seconds * 1000));
 	hear({ text: "chào" } as Heard);
+	paused = true;
+	await following.tick(new Date(now + 80_000));
+	paused = false;
+	await following.tick(new Date(now + 85_000));
 	await follow(rows, "thing", false);
 	await following.tick(new Date(now + 90_000));
-	assert.deepEqual(log, ["desk off", "start", "kick", "kick", "stop", "desk off"]);
+	const twice = ["stop", "desk off", "start", "stop", "desk off"];
+	assert.deepEqual(log, ["desk off", "start", "kick", "kick", ...twice]);
 	assert.deepEqual(heard, ["thing chào"]);
 });

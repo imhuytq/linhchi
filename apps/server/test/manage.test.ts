@@ -18,6 +18,7 @@ import { BadChoice } from "../src/engine/ai.ts";
 import { asker } from "../src/engine/ask.ts";
 import { Memory } from "../src/memory/memory.ts";
 import { Search } from "../src/memory/search.ts";
+import { Pause } from "../src/pause.ts";
 import { definePlugin } from "../src/plugin.ts";
 import { DEFAULT, loadProfile, me, setProfile } from "../src/profile.ts";
 import { Schedules } from "../src/schedules/schedules.ts";
@@ -80,6 +81,7 @@ function open(over: Partial<Managed> = {}) {
 		ai: { writer: { name: "M" }, info: () => ({ mode: "off" }), change: async () => {} } as never,
 		accounts,
 		accountStore,
+		pause: { since: () => undefined, set: async () => {} },
 		...over,
 	};
 	const config = { host: "", port: 0, access: undefined, origins: [], apiToken: TOKEN };
@@ -92,6 +94,20 @@ function open(over: Partial<Managed> = {}) {
 	};
 	return { http, managed, get, post };
 }
+
+test("everything can be paused, which survives a restart", async () => {
+	const pause = await Pause.open(store);
+	const { get, post } = open({ pause: { since: () => pause.since, set: (on) => pause.set(on) } });
+	assert.deepEqual(await get("/pause"), { since: null });
+	assert.equal((await post("/pause", { on: "yes" })).status, 400);
+	const { since } = await post("/pause", { on: true });
+	assert.ok(Date.parse(since) > 0);
+	await pause.set(true, new Date(0));
+	const again = await Pause.open(store);
+	assert.deepEqual([again.on, again.since!.toISOString()], [true, since], "since the first time");
+	assert.equal((await post("/pause", { on: false })).since, null);
+	assert.equal((await Pause.open(store)).on, false);
+});
 
 test("nothing here opens without the key", async () => {
 	const { http } = open();

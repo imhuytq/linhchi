@@ -4,6 +4,7 @@ import {
 	CoinsIcon,
 	type LucideIcon,
 	MessagesSquareIcon,
+	PauseIcon,
 	PlugIcon,
 	PlusIcon,
 	SettingsIcon,
@@ -12,10 +13,12 @@ import {
 import type { ReactNode } from "react";
 import { Navigate, NavLink, Route, Routes, useLocation } from "react-router";
 import { Broken } from "@/components/broken";
+import { useSave } from "@/components/form";
 import { Problem } from "@/components/page";
 import { Button } from "@/components/ui/button";
 import { say, speak } from "@/i18n/say";
-import { useApprovals, useConnected, useDesk, useEvents, useSession, useTopics } from "@/lib/data";
+import { useApprovals, useConnected, useDesk, useEvents, usePause, useSession, useTopics } from "@/lib/data";
+import { when } from "@/lib/text";
 import { cn } from "@/lib/utils";
 import { useWide } from "@/lib/wide";
 import { Back, ChannelLink, ChannelPage, EverythingPage, isMine, NewChannelPage } from "@/pages/channel";
@@ -55,6 +58,48 @@ const Item = ({ to, icon: Icon, children }: { to: string; icon: LucideIcon; chil
 const Heading = ({ children }: { children: ReactNode }) => (
 	<h2 className="px-3 pt-5 pb-1 text-xs font-medium text-muted-foreground">{children}</h2>
 );
+
+/** Stops all that the owner did not start. How to go on is said above every page then. */
+function PauseButton() {
+	const words = say().pause;
+	const { data } = usePause();
+	const { save, busy } = useSave();
+	if (!data || data.since) return null;
+	return (
+		<Button
+			variant="ghost"
+			className="h-auto justify-start gap-3 px-3 py-2.5 font-normal text-muted-foreground md:py-1.5"
+			isDisabled={busy}
+			onPress={() => save("/pause", { on: true }, undefined, words.paused)}
+		>
+			<PauseIcon className="size-4" aria-hidden />
+			{words.all}
+		</Button>
+	);
+}
+
+function Paused() {
+	const words = say().pause;
+	const { data } = usePause();
+	const { save, busy } = useSave();
+	if (!data?.since) return null;
+	return (
+		<div
+			role="status"
+			className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 bg-muted px-4 py-1.5 text-xs"
+		>
+			<span>{words.since(when(data.since))}</span>
+			<Button
+				size="xs"
+				variant="outline"
+				isDisabled={busy}
+				onPress={() => save("/pause", { on: false }, undefined, words.resumed)}
+			>
+				{words.resume}
+			</Button>
+		</div>
+	);
+}
 
 /** The channels, and below them everything that is set up now and then. */
 function List({ assistant }: { assistant: string }) {
@@ -103,6 +148,7 @@ function List({ assistant }: { assistant: string }) {
 					{nav[name]}
 				</Item>
 			))}
+			<PauseButton />
 			{others.length > 0 && (
 				<Item to="/chat" icon={MessagesSquareIcon}>
 					{chat.old}
@@ -127,6 +173,7 @@ function Shell({ assistant }: { assistant: string }) {
 					{say().offline}
 				</p>
 			)}
+			<Paused />
 			<div className="flex min-h-0 flex-1">
 				{(wide || isList) && <List assistant={assistant} />}
 				{!isList && (

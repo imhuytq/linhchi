@@ -158,3 +158,28 @@ test("Linh Chi adds, changes and removes schedules when Minh asks", async () => 
 	assert.match(await run({ action: "remove", id: 5 }), /^Deleted: L5/);
 	assert.equal((await run({ action: "list" })).split("\n").length, 4);
 });
+
+test("while everything is paused, repeated runs are left out and what was asked for once waits", async () => {
+	const keys: string[] = [];
+	let paused = true;
+	const scheduler = new Scheduler(
+		schedules,
+		async (key) => void keys.push(key),
+		() => paused,
+	);
+	const daily = await schedules.add({ ...plan, cron: "0 10 * * *" }, at("09:00:00"));
+	const once = await schedules.add({ ...plan, once_at: at("10:00:00") }, at("09:00:00"));
+	await schedules.runOnce(1);
+	await scheduler.tick(at("10:00:05"));
+	assert.equal(keys.length, 0);
+	assert.equal((await schedules.get(daily.id))!.next_at!.toISOString(), "2026-12-29T03:00:00.000Z");
+	const tool = scheduleTool(schedules, { tool: () => undefined, look: async () => "" }, () => paused);
+	assert.match(JSON.stringify(await tool.execute("1", { action: "list" } as never)), /paused everything/);
+
+	paused = false;
+	await scheduler.tick(at("12:00:00"));
+	assert.deepEqual(
+		keys.map((k) => k.split(":")[1]),
+		["1", String(once.id)],
+	);
+});

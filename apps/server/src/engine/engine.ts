@@ -19,6 +19,8 @@ export interface EngineOptions extends RunOptions, ApprovalOptions {
 	restMs?: number;
 	/** Runs at once that the owner did not start. Their own never wait for them, except in the same conversation. */
 	maxBackground?: number;
+	/** While true, work that the owner did not start waits in the queue. */
+	paused?: () => boolean;
 }
 
 interface Lane {
@@ -118,6 +120,8 @@ export class Engine {
 	async recover(): Promise<void> {
 		await this.#approvals.closeLeftovers();
 		for (const { id, interrupted, resumes } of await this.#store.unfinishedThreads()) {
+			// It is not even tried now, so this counts for nothing.
+			if (this.#paused && !(await this.#isForOwner(id))) continue;
 			if (interrupted) await this.#store.setResumes(id, resumes + 1);
 			if (interrupted && resumes >= MAX_RESUMES) {
 				await this.#store.setResumes(id, 0);
@@ -132,6 +136,21 @@ export class Engine {
 	/** Goes on with what is waiting: answers and cards that could not be sent, messages behind an old card. */
 	async sweep(): Promise<void> {
 		for (const id of await this.#store.waitingThreads()) this.kick(id);
+	}
+
+	/** Goes on with what waited while everything was paused. */
+	async resume(): Promise<void> {
+		for (const { id } of await this.#store.unfinishedThreads()) this.kick(id);
+	}
+
+	/** Whether the owner waits for something in a conversation. */
+	async #isForOwner(threadId: string): Promise<boolean> {
+		if ((await this.#store.lastOrigin(threadId)) === "owner") return true;
+		return (await this.#store.queued(threadId)).some((i) => i.origin === "owner");
+	}
+
+	get #paused(): boolean {
+		return this.#o.paused?.() ?? false;
 	}
 
 	kick(threadId: string): void {
@@ -198,7 +217,8 @@ export class Engine {
 		const unanswered = !thread?.halted && (last?.role === "user" || last?.role === "toolResult");
 		// Messages of different origins are never answered together: that would mix what each may do. Work in progress
 		// is finished first, with the rights it started with.
-		const waiting = await this.#store.queued(threadId);
+		const all = await this.#store.queued(threadId);
+		const waiting = this.#paused ? all.filter((i) => i.origin === "owner") : all;
 		const origin = unanswered || !waiting[0] ? await this.#store.lastOrigin(threadId) : waiting[0].origin;
 		const queued = origin === "owner" ? ownersFirst(waiting) : unanswered ? [] : waiting.slice(0, 1);
 		if (queued.length === 0 && !unanswered) {
@@ -208,10 +228,16 @@ export class Engine {
 				);
 			return false;
 		}
+		// Except when the owner waits behind it.
+		if (this.#paused && origin !== "owner" && waiting.length === 0) return false;
 		this.#awake(threadId);
 		const input: RunInput = { threadId, messages, queued, origin, signal };
 		if (origin === "owner") await this.#run(input);
-		else await this.#inBackground(signal, () => this.#run(input));
+		else
+			await this.#inBackground(signal, async () => {
+				// Paused while it waited for its place: the next step leaves it in the queue.
+				if (!this.#paused || all.some((i) => i.origin === "owner")) await this.#run(input);
+			});
 		return !this.#closing;
 	}
 

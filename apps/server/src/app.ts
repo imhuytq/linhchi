@@ -18,10 +18,11 @@ import { Memory } from "./memory/memory.ts";
 import { Noted } from "./memory/noted.ts";
 import { Search, searchTool } from "./memory/search.ts";
 import { type Database, openAccounts } from "./open.ts";
+import { Pause } from "./pause.ts";
 import { persona } from "./persona.ts";
 import type { ChannelPart } from "./plugin.ts";
 import { Probes } from "./schedules/probe.ts";
-import { Scheduler, Schedules, scheduleTool } from "./schedules/schedules.ts";
+import { type Schedule, Scheduler, Schedules, scheduleTool } from "./schedules/schedules.ts";
 import { putInBox, Skills, skillTool } from "./skills.ts";
 import { Spending } from "./spending.ts";
 import type { Store } from "./store.ts";
@@ -56,6 +57,8 @@ export async function createApp({ db, store, unlock }: Database, terminal?: Chan
 	const problem = ai.problem();
 	if (problem) config.stop(problem);
 
+	const pause = await Pause.open(store);
+	const paused = () => pause.on;
 	const listeners = new Set<() => void>();
 	const { accounts, accountStore } = await openAccounts(db, {
 		assistant: (id) => assistantFor(id, () => ({ engine, desk, channels, mainThread })),
@@ -133,7 +136,7 @@ export async function createApp({ db, store, unlock }: Database, terminal?: Chan
 	const always = [
 		searchTool(search, (item) => desk.link(item)),
 		...memory.tools(),
-		scheduleTool(schedules, probes),
+		scheduleTool(schedules, probes, paused),
 		...deskTools.always,
 	];
 	const readSkill = skillTool(skills);
@@ -164,10 +167,11 @@ export async function createApp({ db, store, unlock }: Database, terminal?: Chan
 				return "";
 			}),
 		warning: desk.warning.bind(desk),
+		paused,
 	});
 
-	const following = new Following({ store: accountStore, open: () => accounts.open(), desk, notify });
-	const scheduler = new Scheduler(schedules, async (key, s) => {
+	const following = new Following({ store: accountStore, open: () => accounts.open(), desk, notify, paused });
+	const runSchedule = async (key: string, s: Schedule) => {
 		if (s.check_tool) return probes.run(s);
 		const thread = await mainThread();
 		// Told by code: the list is worded by others and has no place in a prompt.
@@ -175,7 +179,8 @@ export async function createApp({ db, store, unlock }: Database, terminal?: Chan
 		if (open) await engine.notify(thread, say().schedules.waiting(open));
 		if (s.asks) await engine.receive(thread, key, s.text, "schedule");
 		else await engine.notify(thread, `⏰ ${s.text}`);
-	});
+	};
+	const scheduler = new Scheduler(schedules, runSchedule, paused);
 	const timers: NodeJS.Timeout[] = [];
 	return {
 		engine,
@@ -195,6 +200,16 @@ export async function createApp({ db, store, unlock }: Database, terminal?: Chan
 			accounts,
 			accountStore,
 			ai,
+			pause: {
+				since: () => pause.since,
+				async set(on) {
+					await pause.set(on);
+					for (const listener of listeners) listener();
+					if (!on) await engine.resume();
+					// Closes or opens connections at once. Otherwise that happens within seconds.
+					await following.tick().catch((error) => log("watch.failed", { error: errorKind(error) }));
+				},
+			},
 		},
 		mainThread,
 		onAccounts(listener) {

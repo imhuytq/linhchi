@@ -191,6 +191,10 @@ export interface SkillsInfo {
 	/** Folders that are no skill, and why. */
 	wrong: { name: string; why: string }[];
 }
+/** Whether schedules, checks and news of the accounts stand still. What the owner asks for in a chat goes on. */
+export interface PauseInfo {
+	since: string | null;
+}
 export interface SettingsInfo {
 	/** The model that writes. */
 	model: string;

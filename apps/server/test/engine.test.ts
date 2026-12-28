@@ -739,3 +739,48 @@ test("notes are shown once, and again when they change", async () => {
 	const shown = requests.map((r) => /<notes>\n(.*)\n<\/notes>/.exec(lastText(r))?.[1]);
 	assert.deepEqual(shown, ["[N1] trà", undefined, "[N2] cà phê", "(no notes any more)"]);
 });
+
+test("while everything is paused only the owner is answered, and the rest goes on afterwards", async () => {
+	let paused = true;
+	const options = { paused: () => paused };
+	const { engine, channel, requests } = setup(store, {
+		...options,
+		responses: [say("Chào anh"), say("Đã xem tin một"), say("Đã xem tin hai")],
+	});
+	await engine.receive(T, "e1", "tin một", "event:bank");
+	await engine.idle();
+	assert.equal(requests.length, 0);
+	await engine.receive(T, "u1", "chào em");
+	await engine.idle();
+	assert.deepEqual(channel.texts(), ["Chào anh"], "nobody waits behind what is paused");
+	await engine.receive(T, "e2", "tin hai", "event:bank");
+	await engine.recover();
+	await engine.sweep();
+	await engine.idle();
+	assert.equal(requests.length, 1);
+
+	paused = false;
+	await engine.resume();
+	await engine.idle();
+	assert.deepEqual(channel.texts(), ["Chào anh", "Đã xem tin một", "Đã xem tin hai"]);
+});
+
+test("work that a pause and a restart cut off is finished when the owner writes there", async () => {
+	const slow = tool("bank__read", "read", never);
+	const first = setup(store, { responses: [useTool("bank__read")], coreTools: [slow] });
+	await first.engine.receive(T, "e1", "tin một", "event:bank");
+	await until(async () => (await store.context(T)).at(-1)?.role === "assistant");
+
+	const second = setup(store, {
+		paused: () => true,
+		responses: [say("Đã xem tin một"), say("Chào anh")],
+		coreTools: [slow],
+	});
+	for (let i = 0; i < 5; i++) await second.engine.recover();
+	await second.engine.idle();
+	assert.deepEqual([second.requests.length, (await store.thread(T))!.resumes], [0, 0]);
+	await store.enqueue(T, "u1", "chào em", "owner"); // it came in right before a restart
+	await second.engine.recover();
+	await second.engine.idle();
+	assert.deepEqual(second.channel.texts(), ["Đã xem tin một", "Chào anh"]);
+});

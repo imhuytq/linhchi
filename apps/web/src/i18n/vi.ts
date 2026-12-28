@@ -277,6 +277,14 @@ export const vi = ({ assistant, self: em, owner: anh }: Names): ReturnType<typeo
 			themeHint: "Đổi là thấy ngay, và chỉ áp dụng cho trình duyệt này.",
 			themes: { system: "Theo máy", light: "Sáng", dark: "Tối" },
 		},
+		pause: {
+			all: "Tạm dừng tất cả",
+			paused: "Đã tạm dừng",
+			since: (time) =>
+				`Tạm dừng từ ${time}: không chạy lịch, không theo dõi tin mới. ${Anh} nhắn thì ${em} vẫn trả lời.`,
+			resume: "Chạy tiếp",
+			resumed: "Đã chạy tiếp",
+		},
 		models: {
 			providers: "Nhà cung cấp",
 			providersNote:

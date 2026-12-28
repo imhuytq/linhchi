@@ -9,6 +9,7 @@ import type {
 	MemoryInfo,
 	MessageList,
 	ModelsInfo,
+	PauseInfo,
 	PluginInfo,
 	ProfileInfo,
 	ScheduleInfo,
@@ -133,6 +134,7 @@ export const useSettings = () => useManaged<SettingsInfo>("settings", "/settings
 export const useAccounts = () => useManaged<{ accounts: AccountInfo[] }>("accounts", "/accounts", 15_000);
 export const usePlugins = () => useManaged<{ plugins: PluginInfo[] }>("plugins", "/plugins");
 export const useModels = () => useManaged<ModelsInfo>("models", "/models");
+export const usePause = () => useManaged<PauseInfo>("pause", "/pause");
 export const useProfile = () => useManaged<ProfileInfo>("profile", "/profile");
 export const useCosts = (days: number) =>
 	useQuery({

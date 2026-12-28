@@ -4,6 +4,7 @@ import type {
 	HeardList,
 	MemoryInfo,
 	ModelsInfo,
+	PauseInfo,
 	PluginInfo,
 	ProfileInfo,
 	ScheduleInfo,
@@ -45,6 +46,8 @@ export interface Managed {
 	spending: Spending;
 	accounts: Accounts;
 	accountStore: AccountStore;
+	/** Everything that the owner did not start. */
+	pause: { since(): Date | undefined; set(on: boolean): Promise<void> };
 	ai: Pick<Ai, "info" | "change" | "setAccess" | "test" | "drop" | "writer">;
 }
 
@@ -204,6 +207,15 @@ export function manageApi(m: Managed): Hono {
 		return wrong ? refuse(c, wrong) : c.json({ ok: true });
 	});
 	api.post("/scripts/:name/remove", async (c) => done(c, await m.scripts.remove(c.req.param("name"))));
+
+	const pauseInfo = () => ({ since: m.pause.since()?.toISOString() ?? null }) satisfies PauseInfo;
+	api.get("/pause", (c) => c.json(pauseInfo()));
+	api.post("/pause", async (c) => {
+		const { on } = await body(c);
+		if (typeof on !== "boolean") return c.json({ error: "body" }, 400);
+		await m.pause.set(on);
+		return c.json(pauseInfo());
+	});
 
 	api.get("/settings", (c) => c.json({ model: m.ai.writer.name } satisfies SettingsInfo));
 	const typed = (value: unknown) => (typeof value === "string" ? value.trim() : "");

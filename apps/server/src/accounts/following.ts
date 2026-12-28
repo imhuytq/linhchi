@@ -35,6 +35,8 @@ export interface FollowingOptions {
 	open(): readonly OpenAccount[];
 	desk: Pick<Desk, "hear" | "kick" | "stop">;
 	notify(text: string): Promise<void>;
+	/** While true, nothing is looked at. What came in meanwhile is found afterwards, as after a time offline. */
+	paused?(): boolean;
 }
 
 /** Looks after the accounts whose news the owner wants all the time. No model is involved except to sort requests. */
@@ -68,6 +70,11 @@ export class Following {
 
 	/** Starts what is due, without waiting for the checks. */
 	async tick(now = new Date()): Promise<void> {
+		if (this.#o.paused?.()) {
+			await this.#listen([]);
+			this.#o.desk.stop();
+			return;
+		}
 		const on = new Set((await this.#o.store.all()).filter((r) => r.following).map((r) => r.id));
 		const followed = this.#o.open().filter((a) => on.has(a.id));
 		await this.#listen(followed);

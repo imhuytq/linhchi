@@ -61,6 +61,7 @@ in `said`.
 | Requests | `GET /desk`, `GET /requests/:id/choices`, `POST /desk/press` (`data` of a button), `POST /drafts/:id/send` (`text`) |
 | Schedules, memory, scripts, skills | `GET /schedules`, `/memory`, `/heard?q=…` (what other people said), `/scripts`, `/skills` |
 | Accounts, profile, costs | `GET /accounts`, `/plugins`, `/profile`, `/costs?days=30` |
+| Pause everything that the owner did not start | `GET /pause`, `POST /pause` (`on`) |
 | What changed | `GET /events` (SSE): the text being written, and which part to fetch again |
 
 The changing calls of the last groups are in `apps/server/src/channels/manage.ts`.

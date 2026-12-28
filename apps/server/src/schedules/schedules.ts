@@ -164,14 +164,20 @@ const LATE_MS = 60 * MINUTE;
 export class Scheduler {
 	readonly #schedules: Schedules;
 	readonly #run: (key: string, schedule: Schedule) => Promise<void>;
+	readonly #paused: () => boolean;
 	#timer: NodeJS.Timeout | undefined;
 	#busy: Promise<void> | undefined;
 	readonly #checks = new Map<number, Promise<unknown>>();
 
-	/** `key` is the same when the same run is started again. */
-	constructor(schedules: Schedules, run: (key: string, schedule: Schedule) => Promise<void>) {
+	/** `key` is the same when the same run is started again. `paused`: while true, nothing runs. */
+	constructor(
+		schedules: Schedules,
+		run: (key: string, schedule: Schedule) => Promise<void>,
+		paused: () => boolean = () => false,
+	) {
 		this.#schedules = schedules;
 		this.#run = run;
+		this.#paused = paused;
 	}
 
 	start(everyMs = 15_000): void {
@@ -197,6 +203,13 @@ export class Scheduler {
 
 	async tick(now = new Date()): Promise<void> {
 		for (const s of await this.#schedules.all()) {
+			if (this.#paused()) {
+				// A repeated run is left out. What was asked for once is done when things go on.
+				if (s.paused || !s.next_at || s.next_at > now || s.cron === null) continue;
+				log("schedule.paused", { id: s.id });
+				await this.#schedules.ran(s, now);
+				continue;
+			}
 			if (s.run_once) {
 				await this.#schedules.runOnce(s.id, false);
 				const key = `schedule:${s.id}:once:${now.toISOString()}`;
@@ -318,7 +331,11 @@ export function planFrom(
 }
 
 /** Lets the owner make, change and drop schedules by saying so. */
-export function scheduleTool(kept: Schedules, probes: Pick<Probes, "tool" | "look">): CatalogTool {
+export function scheduleTool(
+	kept: Schedules,
+	probes: Pick<Probes, "tool" | "look">,
+	paused: () => boolean = () => false,
+): CatalogTool {
 	const actions = ["list", "add", "change", "remove", "pause", "resume", "run"];
 	return {
 		name: "schedules",
@@ -384,7 +401,10 @@ export function scheduleTool(kept: Schedules, probes: Pick<Probes, "tool" | "loo
 			const action = String(args.action);
 			if (action === "list") {
 				const all = await kept.all();
-				return textResult(all.map(describe).join("\n") || "There are no schedules.");
+				const note = paused()
+					? "The owner paused everything on the web page, so none of these runs until they end that.\n"
+					: "";
+				return textResult(note + (all.map(describe).join("\n") || "There are no schedules."));
 			}
 			const id = Number(args.id);
 			const old = action === "add" ? undefined : Number.isSafeInteger(id) ? await kept.get(id) : undefined;

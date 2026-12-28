@@ -13,6 +13,7 @@ export interface ApprovalOptions {
 	/** How long a service waits for an answer in the middle of a call. */
 	confirmMs?: number;
 	now?: () => Date;
+	paused?: () => boolean;
 }
 
 type ConfirmState = "approved" | "denied" | "cancelled";
@@ -130,7 +131,8 @@ export class Approvals {
 		// Other work waits a while for the answer, but a forgotten card must not hold up bank notifications for long.
 		const queued = await this.#store.queued(threadId);
 		const owner = queued.some((i) => i.origin === "owner");
-		if (owner || queued.some((i) => this.#age(i.created_at) > PATIENCE_MS)) {
+		// While everything is paused, nothing else could go on anyway.
+		if (owner || (!this.#o.paused?.() && queued.some((i) => this.#age(i.created_at) > PATIENCE_MS))) {
 			for (const a of pending) await this.#withdraw(a, owner);
 			// One of them may have been answered in the meantime.
 			return this.process(threadId, signal);

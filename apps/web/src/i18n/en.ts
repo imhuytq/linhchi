@@ -284,6 +284,14 @@ export const en = ({ assistant }: Names) => ({
 		themeHint: "Changes at once, and only for this browser.",
 		themes: { system: "Like the device", light: "Light", dark: "Dark" },
 	},
+	pause: {
+		all: "Pause everything",
+		paused: "Paused",
+		since: (time: string) =>
+			`Paused since ${time}: no schedules run and no news is followed. You still get answers when you write.`,
+		resume: "Go on",
+		resumed: "Going on",
+	},
 	models: {
 		providers: "Providers",
 		providersNote: "One key each, shared by the two models below. Keys stay on this server and are never shown again.",
