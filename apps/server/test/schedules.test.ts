@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
+import { DeskStore } from "../src/desk/desk-store.ts";
 import { badCron, moment, nextRun, Scheduler, Schedules, scheduleTool } from "../src/schedules/schedules.ts";
 import type { Store } from "../src/store.ts";
 import { mayUse } from "../src/tools.ts";
@@ -8,10 +9,12 @@ import { database } from "./helpers.ts";
 let store: Store;
 let drop: () => Promise<void>;
 let schedules: Schedules;
+let desk: DeskStore;
 beforeEach(async () => {
 	const db = await database();
 	({ store, drop } = db);
 	schedules = new Schedules(db.db);
+	desk = new DeskStore(db.db);
 	await schedules.seed();
 });
 afterEach(() => drop());
@@ -173,7 +176,7 @@ test("while everything is paused, repeated runs are left out and what was asked 
 	await scheduler.tick(at("10:00:05"));
 	assert.equal(keys.length, 0);
 	assert.equal((await schedules.get(daily.id))!.next_at!.toISOString(), "2026-12-29T03:00:00.000Z");
-	const tool = scheduleTool(schedules, { tool: () => undefined, look: async () => "" }, () => paused);
+	const tool = scheduleTool(schedules, { tool: () => undefined, look: async () => "" }, { paused: () => paused });
 	assert.match(JSON.stringify(await tool.execute("1", { action: "list" } as never)), /paused everything/);
 
 	paused = false;
@@ -182,4 +185,22 @@ test("while everything is paused, repeated runs are left out and what was asked 
 		keys.map((k) => k.split(":")[1]),
 		["1", String(once.id)],
 	);
+});
+
+test("a schedule can send its results to a channel", async () => {
+	const { id: page } = desk.createTopic("Trang thanh toán", "");
+	const { id: old } = desk.createTopic("Cũ", "");
+	desk.closeTopic(old);
+	const tool = scheduleTool(schedules, { tool: () => undefined, look: async () => "" }, { channels: desk });
+	const run = async (args: object) => JSON.stringify(await tool.execute("1", args as never));
+	const add = { action: "add", title: "Nhắc", text: "Xem lại", kind: "remind", cron: "0 9 * * *" };
+	assert.match(await run({ ...add, channel: "trang thanh toán" }), /kết quả vào kênh Trang thanh toán/);
+	for (const channel of ["Cũ", "Không có"]) assert.match(await run({ ...add, channel }), /no open channel/);
+	assert.equal((await schedules.get(5))!.topic_id, page);
+	await run({ action: "change", id: 5, title: "Nhắc lại" });
+	assert.equal((await schedules.get(5))!.topic_id, page, "stays unless it is named");
+	desk.closeTopic(page);
+	assert.doesNotMatch(await run({ action: "list" }), /kết quả vào kênh/);
+	await run({ action: "change", id: 5, channel: "" });
+	assert.equal((await schedules.get(5))!.topic_id, null);
 });

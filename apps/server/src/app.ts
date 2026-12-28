@@ -21,8 +21,8 @@ import { type Database, openAccounts } from "./open.ts";
 import { Pause } from "./pause.ts";
 import { persona } from "./persona.ts";
 import type { ChannelPart } from "./plugin.ts";
-import { Probes } from "./schedules/probe.ts";
-import { type Schedule, Scheduler, Schedules, scheduleTool } from "./schedules/schedules.ts";
+import { giveUp, Probes } from "./schedules/probe.ts";
+import { isHopeless, type Schedule, Scheduler, Schedules, scheduleTool } from "./schedules/schedules.ts";
 import { putInBox, Skills, skillTool } from "./skills.ts";
 import { Spending } from "./spending.ts";
 import type { Store } from "./store.ts";
@@ -131,12 +131,14 @@ export async function createApp({ db, store, unlock }: Database, terminal?: Chan
 	const scriptsInBox = scriptTools(scripts, box, (name) => putInBox(skills, box, name));
 	const codeInBox = codeTools(db, box, (repo) => code.for(repo));
 	const catalog = () => [...accounts.tools(), ...scriptsInBox, ...(code.any ? codeInBox : [])];
-	const probes = new Probes({ schedules, catalog, ask: ai.ask("check"), decider: ai, notify });
+	/** Tells the owner something in the channel of a schedule. */
+	const report = async (s: Schedule, text: string) => engine.notify(await desk.conversation(s.topic_id), text);
+	const probes = new Probes({ schedules, catalog, ask: ai.ask("check"), decider: ai, notify: report });
 	const deskTools = desk.tools();
 	const always = [
 		searchTool(search, (item) => desk.link(item)),
 		...memory.tools(),
-		scheduleTool(schedules, probes, paused),
+		scheduleTool(schedules, probes, { paused, channels: deskStore }),
 		...deskTools.always,
 	];
 	const readSkill = skillTool(skills);
@@ -160,6 +162,17 @@ export async function createApp({ db, store, unlock }: Database, terminal?: Chan
 		catalog,
 		notes: () => memory.forConversation(),
 		spent: (purpose, answer) => spending.add(purpose, answer),
+		ended: async (thread, ok) => {
+			try {
+				const id = Number(/^schedule:(\d+):/.exec((await store.lastKey(thread)) ?? "")?.[1]);
+				const s = id ? await schedules.ended(id, ok) : undefined;
+				if (s && isHopeless(s, new Date())) await giveUp(schedules, s, (text) => report(s, text));
+				return !ok && s !== undefined && s.failures > 1;
+			} catch (error) {
+				log("schedule.count_failed", { error: errorKind(error) });
+				return false;
+			}
+		},
 		channels: () => desk.list(),
 		brief: (thread, text) =>
 			desk.brief(thread, text).catch((error) => {
@@ -173,7 +186,7 @@ export async function createApp({ db, store, unlock }: Database, terminal?: Chan
 	const following = new Following({ store: accountStore, open: () => accounts.open(), desk, notify, paused });
 	const runSchedule = async (key: string, s: Schedule) => {
 		if (s.check_tool) return probes.run(s);
-		const thread = await mainThread();
+		const thread = await desk.conversation(s.topic_id);
 		// Told by code: the list is worded by others and has no place in a prompt.
 		const open = s.with_requests ? await desk.openList() : "";
 		if (open) await engine.notify(thread, say().schedules.waiting(open));

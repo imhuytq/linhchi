@@ -446,9 +446,13 @@ export const schedules = sqliteTable(
 		until: text(),
 		/** What the check found last time. */
 		seen: text(),
-		/** Failed checks, and changes not worth telling, in a row. */
+		/** Runs that failed, and changes not worth telling, in a row. */
 		failures: integer().notNull().default(0),
 		idle: integer().notNull().default(0),
+		/** When the first of the failures in a row was. */
+		failing_since: time(),
+		/** The channel that gets the result. Null: the main conversation. */
+		topic_id: integer().references(() => topics.id),
 	},
 	(t) => [
 		check("schedules_check", sql`(${t.cron} is null) <> (${t.once_at} is null)`),

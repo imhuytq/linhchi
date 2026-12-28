@@ -49,7 +49,7 @@ beforeEach(async () => {
 			asked.push(request);
 			return typeof answer === "string" ? answer : JSON.stringify(answer);
 		},
-		notify: async (text) => void said.push(text),
+		notify: async (_schedule, text) => void said.push(text),
 	});
 });
 afterEach(() => drop());
@@ -67,9 +67,9 @@ const plan = (over: Partial<Plan> = {}): Plan => ({
 	seen: "PR 5: open",
 	...over,
 });
-const run = async (id: number, found: string | Error) => {
+const run = async (id: number, found: string | Error, at?: Date) => {
 	now = found;
-	await probes.run((await schedules.get(id))!);
+	await probes.run((await schedules.get(id))!, at);
 	return schedules.get(id);
 };
 
@@ -120,6 +120,22 @@ test("says when it cannot check, once, and misses no change", async () => {
 	const daily = await schedules.add(plan({ cron: "0 8 * * *" }));
 	await run(daily.id, new Error("down"));
 	assert.equal(said.length, 4, "a check that runs seldom tells at once");
+});
+
+test("a check that failed for a whole day is turned off, a shorter outage is not", async () => {
+	const { id } = await schedules.add(plan());
+	const at = (hours: number) => new Date(Date.UTC(2027, 0, 1, hours));
+	for (let i = 0; i < 12; i++) await run(id, new Error("down"), at(i));
+	assert.deepEqual([said.length, (await schedules.get(id))!.paused], [1, false]);
+	await run(id, "PR 5: open", at(12));
+	for (let i = 13; i < 30; i++) await run(id, new Error("down"), at(i));
+	assert.equal((await schedules.get(id))!.paused, false, "a success in between starts the count again");
+	assert.equal(said.length, 3);
+	const off = await run(id, new Error("down"), at(37));
+	assert.deepEqual([off!.paused, off!.next_at], [true, null]);
+	assert.match(said.at(-1)!, /lỗi 18 lần liền, đã hơn một ngày, nên em tắt lịch này \(L\d+\)/);
+	const on = await schedules.setPaused(id, false);
+	assert.deepEqual([on!.failures, on!.failing_since], [0, null]);
 });
 
 test("tells once when every check differs without being news", async () => {

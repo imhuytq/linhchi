@@ -43,6 +43,13 @@
       "when": 1798456732391,
       "tag": "0005_promised",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1798458445588,
+      "tag": "0006_schedule_channel",
+      "breakpoints": true
     }
   ]
 }

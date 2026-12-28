@@ -11,7 +11,6 @@
 
 ## Cho người khác dùng
 
-- [ ] Lịch hẹn chọn được kênh để gửi kết quả.
 - [ ] Đo lại việc phân loại Slack và soạn tin với lời dặn bản tiếng Anh và cách xếp theo mô tả kênh. Con số trong README đo bằng bản tiếng Việt cũ.
 - [ ] Bot review: mới đọc được câu trả lời của Claude và Codex (`apps/server/src/plugins/github/pulls.ts`).
 - [ ] Máy chủ MCP chạy bằng lệnh (không có địa chỉ) mới dùng được qua plugin tự viết, chưa thêm được trên web.

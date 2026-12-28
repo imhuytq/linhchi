@@ -248,10 +248,7 @@ export class Cards {
 			}
 			let home = this.#desk.homeOf(topic.id);
 			for (let fresh = false; ; fresh = true) {
-				if (!home) {
-					home = await this.#o.board.createTopic(topic.title);
-					this.#desk.setTopicHome(topic.id, home);
-				}
+				home ??= await this.#makeHome(topic);
 				try {
 					return { home, ref: await this.#o.board.post(home, card, silent) };
 				} catch (error) {
@@ -262,6 +259,22 @@ export class Cards {
 		});
 		this.#posting = post.catch(() => {});
 		return post;
+	}
+
+	async #makeHome(topic: Topic): Promise<string> {
+		const home = await this.#o.board.createTopic(topic.title);
+		this.#desk.setTopicHome(topic.id, home);
+		return home;
+	}
+
+	/** Makes a place in the chat app for a channel that has none, so that what is said there is seen. */
+	place(topic: Topic): Promise<void> {
+		if (!this.#o.board.hasBoard) return Promise.resolve();
+		const shown = this.#posting.then(async () => {
+			if (!this.#desk.homeOf(topic.id)) await this.#makeHome(topic);
+		});
+		this.#posting = shown.catch(() => {});
+		return shown;
 	}
 
 	/** Shows a card of a channel in the main conversation too, without a sound: it made one in its channel. */

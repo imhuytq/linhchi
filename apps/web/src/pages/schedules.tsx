@@ -10,8 +10,8 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { say } from "@/i18n/say";
 import { type Repeat, readCron, sayCron, WEEK, writeCron } from "@/lib/cron";
-import { type ScheduleInfo, type ScheduleInput, useSchedules } from "@/lib/data";
-import { clockPlace, fullTime, inputTime, toolLabel } from "@/lib/text";
+import { type ScheduleInfo, type ScheduleInput, useSchedules, useTopics } from "@/lib/data";
+import { clockPlace, fullTime, inputTime, toolLabel, when } from "@/lib/text";
 
 function ScheduleForm({ schedule: s, onClose }: { schedule?: ScheduleInfo; onClose: () => void }) {
 	const { save, busy } = useSave();
@@ -23,6 +23,8 @@ function ScheduleForm({ schedule: s, onClose }: { schedule?: ScheduleInfo; onClo
 	const [withRequests, setWithRequests] = useState(s?.withRequests ?? false);
 	const [once, setOnce] = useState(s?.onceAt ? inputTime(s.onceAt) : "");
 	const [repeat, setRepeat] = useState<Repeat | undefined>(s?.onceAt ? undefined : readCron(s?.cron ?? "0 8 * * *"));
+	const [topic, setTopic] = useState(s?.topic ?? null);
+	const channels = (useTopics().data?.topics ?? []).filter((t) => !t.closed || t.id === topic);
 	const watching = s?.kind === "watch";
 	const change = (part: Partial<Repeat>) => setRepeat((r) => ({ ...(r ?? readCron("0 8 * * *")), ...part }));
 	const complete = title.trim() && text.trim() && (repeat ? repeat.every !== "week" || repeat.days.length > 0 : once);
@@ -32,6 +34,7 @@ function ScheduleForm({ schedule: s, onClose }: { schedule?: ScheduleInfo; onClo
 			title,
 			text,
 			with_requests: withRequests,
+			topic,
 			...(watching ? { until } : { kind }),
 			...(repeat ? { cron: writeCron(repeat) } : { at: once }),
 		};
@@ -112,6 +115,17 @@ function ScheduleForm({ schedule: s, onClose }: { schedule?: ScheduleInfo; onClo
 					onChange={(days) => change({ days })}
 				/>
 			)}
+			{(channels.length > 0 || topic !== null) && (
+				<Pick
+					label={words.goesTo}
+					value={String(topic ?? "main")}
+					all={[
+						{ value: "main", label: say().channels.everything },
+						...channels.map((t) => ({ value: String(t.id), label: t.closed ? words.closed(t.title) : t.title })),
+					]}
+					onChange={(id) => setTopic(id === "main" ? null : Number(id))}
+				/>
+			)}
 			{!watching && (
 				<FieldBox orientation="horizontal">
 					<Switch id="with-requests" isSelected={withRequests} onChange={setWithRequests} />
@@ -134,6 +148,7 @@ function ScheduleRow({ schedule: s, onEdit }: { schedule: ScheduleInfo; onEdit: 
 	const { save, busy } = useSave();
 	const words = say().schedules;
 	const path = `/schedules/${s.id}`;
+	const channel = useTopics().data?.topics.find((t) => t.id === s.topic && !t.closed);
 	return (
 		<article className="flex min-w-0 flex-col gap-2 rounded-xl border bg-card p-4 text-sm">
 			<header className="flex items-start gap-3">
@@ -142,6 +157,7 @@ function ScheduleRow({ schedule: s, onEdit }: { schedule: ScheduleInfo; onEdit: 
 					<p className="text-xs text-muted-foreground">
 						{s.cron ? sayCron(s.cron) : s.onceAt ? words.onceAt(fullTime(s.onceAt)) : ""}
 						{!s.paused && s.cron && s.nextAt && words.next(fullTime(s.nextAt))}
+						{channel && words.into(channel.title)}
 					</p>
 				</div>
 				<Badge variant="secondary">{words.kinds[s.kind]}</Badge>
@@ -159,6 +175,7 @@ function ScheduleRow({ schedule: s, onEdit }: { schedule: ScheduleInfo; onEdit: 
 					{s.until && words.stopsWhen(s.until)}
 				</p>
 			)}
+			{s.failingSince && <p className="text-xs text-destructive">{words.failing(when(s.failingSince))}</p>}
 			{!s.paused && s.perDay > 24 && <p className="text-xs text-destructive">{words.often(s.perDay)}</p>}
 			<footer className="flex flex-wrap gap-2">
 				<Button size="sm" variant="outline" onPress={onEdit}>
@@ -168,7 +185,7 @@ function ScheduleRow({ schedule: s, onEdit }: { schedule: ScheduleInfo; onEdit: 
 					size="sm"
 					variant="outline"
 					isDisabled={busy || s.soon}
-					onPress={() => save(`${path}/run`, {}, undefined, words.willRun)}
+					onPress={() => save(`${path}/run`, {}, undefined, words.willRun(channel?.title ?? say().channels.everything))}
 				>
 					{s.soon ? words.soon : words.run}
 				</Button>

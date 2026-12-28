@@ -439,6 +439,15 @@ export class Desk {
 		].join("\n");
 	}
 
+	/** The conversation of a channel. The main one when it is closed, or when there is none. */
+	async conversation(topicId: number | null): Promise<string> {
+		const topic = topicId === null ? undefined : this.#desk.topic(topicId);
+		if (topic?.state !== "open") return this.#o.mainThread();
+		// The web page shows it in any case.
+		await this.#cards.place(topic).catch((error) => log("desk.show_failed", { error: errorKind(error) }));
+		return topic.thread_id!;
+	}
+
 	/** The channels by what belongs in them, for work that the owner did not start; "" when there are none. */
 	list(): string {
 		return this.#desk

@@ -55,6 +55,11 @@ export interface RunOptions {
 	warning?: (threadId: string, tool: CatalogTool, args: Record<string, unknown>) => Promise<string>;
 	/** Told of every model call. Must not reject. */
 	spent?: (purpose: Purpose, answer: AssistantMessage) => Promise<void>;
+	/**
+	 * Told when scheduled work came to its end, or could not. Returns whether the owner knows already that it fails, so
+	 * that the same failure is not told with every run. Must not reject.
+	 */
+	ended?: (threadId: string, ok: boolean) => Promise<boolean>;
 	compactAtTokens?: number;
 	/**
 	 * The same for work the owner did not start. It arrives hours apart, when the cache has expired, so each time the whole
@@ -109,6 +114,7 @@ export class Run {
 	/** Calls that ended in a card. */
 	readonly #gated = new Set<string>();
 	#turns = 0;
+	#tooMany = false;
 	#last: AssistantMessage | undefined;
 	#home: string | null | undefined;
 	#shownNotes: string | undefined;
@@ -253,7 +259,7 @@ export class Run {
 		if (++this.#turns < this.#limit || toolResults.length === 0 || failed(message)) return undefined;
 		const { threadId } = this.#in;
 		await this.#store.halt(threadId);
-		await this.#outbox.say(threadId, say().engine.tooManySteps(this.#limit));
+		this.#tooMany = true;
 		return { action: "end" as const };
 	}
 
@@ -299,12 +305,16 @@ export class Run {
 			input: last.usage.input + last.usage.cacheRead + last.usage.cacheWrite,
 			cached: last.usage.cacheRead,
 		});
-		if (last.stopReason === "error") {
-			await this.#store.halt(threadId);
-			await this.#outbox.say(threadId, say().engine.modelFailed);
-			return "short";
-		}
-		if (signal.aborted || this.#gated.size > 0) return "short";
+		const failing = last.stopReason === "error" || this.#tooMany;
+		if (last.stopReason === "error") await this.#store.halt(threadId);
+		else if (!failing && (signal.aborted || this.#gated.size > 0)) return "short";
+		const isKnown = origin === "schedule" && (await this.#o.ended?.(threadId, !failing));
+		if (failing && !isKnown)
+			await this.#outbox.say(
+				threadId,
+				this.#tooMany ? say().engine.tooManySteps(this.#limit) : say().engine.modelFailed,
+			);
+		if (last.stopReason === "error" || signal.aborted) return "short";
 		if (last.stopReason === "length") await this.#outbox.say(threadId, say().engine.tooLong);
 		await this.#store.setResumes(threadId, 0);
 		const usual =

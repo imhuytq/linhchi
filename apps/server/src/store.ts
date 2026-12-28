@@ -229,6 +229,18 @@ export class Store {
 		return (last?.origin as Origin | undefined) ?? "owner";
 	}
 
+	/** The sender's id of the message that was worked on last. */
+	async lastKey(threadId: string): Promise<string | undefined> {
+		const [last] = await this.db
+			.select({ key: inbox.source_key })
+			.from(messages)
+			.innerJoin(inbox, eq(inbox.id, messages.inbox_id))
+			.where(and(eq(messages.thread_id, threadId), received))
+			.orderBy(desc(messages.id))
+			.limit(1);
+		return last?.key;
+	}
+
 	/** Starts a new epoch holding only `kept`; the thread then waits for the next message. */
 	async newEpoch(threadId: string, kept: AgentMessage[]): Promise<void> {
 		this.db.transaction((tx) => {

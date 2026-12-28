@@ -8,7 +8,7 @@ import { me } from "../profile.ts";
 import { hideSecrets, jsonIn, line } from "../text.ts";
 import { when } from "../time.ts";
 import { type CatalogTool, mayUse, type ToolSource } from "../tools.ts";
-import { runsPerDay, type Schedule, type Schedules } from "./schedules.ts";
+import { isHopeless, runsPerDay, type Schedule, type Schedules } from "./schedules.ts";
 
 /** Lines shown around a change. */
 const AROUND = 8;
@@ -54,7 +54,8 @@ export interface ProbeOptions {
 	ask: Classify;
 	/** Decides first whether a change matters, where the owner chose a model for that. */
 	decider: Decider;
-	notify(text: string): Promise<void>;
+	/** Tells the owner where the results of this schedule go. */
+	notify(s: Schedule, text: string): Promise<void>;
 }
 
 /** Runs the checks of schedules that keep an eye on something. Without a change there is no model call and no message. */
@@ -128,7 +129,8 @@ export class Probes {
 	}
 
 	async run(s: Schedule, now = new Date()): Promise<void> {
-		const { schedules, notify } = this.#o;
+		const { schedules } = this.#o;
+		const notify = (text: string) => this.#o.notify(s, text);
 		const limit = s.cron !== null && runsPerDay(s.cron) > SELDOM ? FAILURES : 1;
 		let found: string;
 		let answer: Record<string, unknown> | undefined;
@@ -141,7 +143,9 @@ export class Probes {
 			// What was seen stays as it is, so a change is noticed once this works again.
 			log("probe.failed", { id: s.id, failures: s.failures + 1, error: errorKind(error) });
 			if (s.failures + 1 === limit) await notify(say().probes.failed(s.title, limit));
-			return schedules.saw(s, { seen: s.seen, failures: s.failures + 1, idle: s.idle });
+			const after = await schedules.saw(s, { seen: s.seen, failures: s.failures + 1, idle: s.idle }, now);
+			if (after && isHopeless(after, now)) await giveUp(schedules, after, notify);
+			return;
 		}
 		if (s.failures >= limit) await notify(say().probes.works(s.title));
 		if (!answer) {
@@ -160,6 +164,17 @@ export class Probes {
 		if (done) await schedules.remove(s.id);
 		else await schedules.saw(s, { seen: found, failures: 0, idle: tell ? 0 : s.idle + 1 });
 	}
+}
+
+/** Turns off what failed for too long. Told first: a crash in between tells it again rather than never. */
+export async function giveUp(
+	schedules: Schedules,
+	s: Schedule,
+	notify: (text: string) => Promise<void>,
+): Promise<void> {
+	log("schedule.gave_up", { id: s.id, failures: s.failures });
+	await notify(say().schedules.gaveUp(s.title, s.failures, s.id));
+	await schedules.setPaused(s.id, true);
 }
 
 function request(s: Schedule, before: string, after: string, now: Date): string {

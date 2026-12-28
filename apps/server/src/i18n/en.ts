@@ -87,6 +87,10 @@ export const en = {
 		withRequests: ", with the list of what waits",
 		until: (until: string) => `until: ${until}`,
 		waiting: (list: string) => `Waiting for you:\n${list}`,
+		goesTo: (channel: string) => `result goes to the channel ${channel}`,
+		noChannel: "There is no such channel, or it is closed.",
+		gaveUp: (title: string, times: number, id: number) =>
+			`⚠️ ${title}: this failed ${times} times in a row, for more than a day, so I turned the schedule off (L${id}). Once it can work again, turn it on under Schedules or tell me to.`,
 	},
 	probes: {
 		failed: (title: string, times: number) =>

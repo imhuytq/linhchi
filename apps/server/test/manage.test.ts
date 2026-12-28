@@ -184,6 +184,17 @@ test("schedules: added, changed, paused and removed under the same rules as in a
 		[now.title, now.check_tool, now.check_args, now.until, now.seen],
 		["PR 7", "github__pull_request_read", { number: 7 }, "đã merge", "mở"],
 	);
+
+	const page = managed.habits.createTopic("Trang thanh toán", "");
+	const daily = { kind: "remind", title: "Nhắc", text: "Uống nước", cron: "0 8 * * *" };
+	const inChannel = await post("/schedules", { ...daily, topic: page.id });
+	assert.equal(inChannel.topic, page.id);
+	managed.habits.closeTopic(page.id);
+	assert.equal((await post("/schedules", { ...daily, topic: page.id })).status, 422, "closed");
+	assert.equal((await post("/schedules", { ...daily, topic: "1" })).status, 422);
+	assert.equal((await post(`/schedules/${inChannel.id}`, { ...daily, topic: page.id })).status, 200, "it was there");
+	assert.equal((await post(`/schedules/${inChannel.id}`, { ...daily, topic: null })).status, 200);
+	assert.equal((await managed.schedules.get(inChannel.id))!.topic_id, null);
 });
 
 test("memory: notes pass the guard, a changed one replaces the old, habits can be taught", async () => {

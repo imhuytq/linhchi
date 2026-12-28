@@ -141,6 +141,10 @@ export interface ScheduleInfo {
 	/** watch: what it looks with, and when to stop. */
 	tool: string | null;
 	until: string | null;
+	/** The channel that gets the results. Null, or when it is closed: the main conversation. */
+	topic: number | null;
+	/** Every run since then failed. After a day and 10 runs it is turned off. */
+	failingSince: string | null;
 	/** Model runs in the next 24 hours, when each run is one. */
 	perDay: number;
 }
@@ -153,6 +157,8 @@ export interface ScheduleInput {
 	at?: string;
 	with_requests?: boolean;
 	until?: string;
+	/** Null: the main conversation. */
+	topic?: number | null;
 }
 export interface MemoryInfo {
 	notes: {

@@ -784,3 +784,24 @@ test("work that a pause and a restart cut off is finished when the owner writes 
 	await second.engine.idle();
 	assert.deepEqual(second.channel.texts(), ["Đã xem tin một", "Chào anh"]);
 });
+
+test("a scheduled run that fails again and again is told once", async () => {
+	const ended: string[] = [];
+	let failures = 0;
+	const down = () => say([], { stopReason: "error", errorMessage: "overloaded" });
+	const { engine } = setup(store, {
+		responses: [down(), down(), say("Báo cáo")],
+		ended: async (thread, ok) => {
+			ended.push(`${await store.lastKey(thread)} ${ok}`);
+			failures = ok ? 0 : failures + 1;
+			return failures > 1;
+		},
+	});
+	for (const run of ["a", "b", "c"]) {
+		await engine.receive(T, `schedule:7:${run}`, "Tóm tắt thư", "schedule");
+		await engine.idle();
+	}
+	assert.deepEqual(ended, ["schedule:7:a false", "schedule:7:b false", "schedule:7:c true"]);
+	const notices = (await store.context(T)).filter((m) => /chưa gọi được model/.test(JSON.stringify(m)));
+	assert.equal(notices.length, 1);
+});

@@ -64,6 +64,8 @@ const scheduleInfo = (s: Schedule): ScheduleInfo => ({
 	soon: s.run_once,
 	tool: s.check_tool,
 	until: s.until,
+	topic: s.topic_id,
+	failingSince: s.failing_since?.toISOString() ?? null,
 	perDay: s.asks && !s.check_tool && s.cron ? runsPerDay(s.cron) : 0,
 });
 
@@ -82,8 +84,12 @@ export function manageApi(m: Managed): Hono {
 	api.get("/schedules", async (c) => c.json({ schedules: (await m.schedules.all()).map(scheduleInfo) }));
 	/** What only a chat can set up, such as what to look at, stays as it is. */
 	const planOf = async (c: Context, old?: Schedule) => {
-		const { kind, title, text, cron, at, with_requests, until } = await body(c);
-		const input = { title, text, cron, at, with_requests, until };
+		const { kind, title, text, cron, at, with_requests, until, topic } = await body(c);
+		// A channel that was closed since then may stay; its results go to the main conversation.
+		const isKnown = topic === undefined || topic === null || (old && topic === old.topic_id);
+		if (!isKnown && !(typeof topic === "number" && m.habits.topic(topic)?.state === "open"))
+			return { wrong: say().schedules.noChannel };
+		const input = { title, text, cron, at, with_requests, until, topic_id: topic };
 		return planFrom(old?.check_tool ? input : { ...input, kind: kind === "do" ? "do" : "remind" }, old);
 	};
 	api.post("/schedules", async (c) => {

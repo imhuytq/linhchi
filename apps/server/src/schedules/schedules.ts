@@ -2,6 +2,7 @@ import { Cron } from "croner";
 import { and, eq, like, sql } from "drizzle-orm";
 import type { SQLiteUpdateSetSource } from "drizzle-orm/sqlite-core";
 import type { Db } from "../db.ts";
+import type { DeskStore } from "../desk/desk-store.ts";
 import { say } from "../i18n/say.ts";
 import { errorKind, log } from "../log.ts";
 import { me } from "../profile.ts";
@@ -12,17 +13,25 @@ import type { Probes } from "./probe.ts";
 
 export type Schedule = typeof schedules.$inferSelect;
 export type Plan = Pick<Schedule, "title" | "text" | "asks" | "with_requests" | "cron" | "once_at"> &
-	Partial<Pick<Schedule, "check_tool" | "check_args" | "until" | "seen">>;
+	Partial<Pick<Schedule, "check_tool" | "check_args" | "until" | "seen" | "topic_id">>;
 
 const columns = (p: Plan) => ({
 	...{ title: p.title, text: p.text, asks: p.asks, with_requests: p.with_requests, cron: p.cron, once_at: p.once_at },
 	...{ check_tool: p.check_tool ?? null, check_args: p.check_args ?? null },
-	...{ until: p.until ?? null, seen: p.seen ?? null },
+	...{ until: p.until ?? null, seen: p.seen ?? null, topic_id: p.topic_id ?? null },
 });
 
 const MINUTE = 60_000;
 /** Model runs a day from which the owner is told how many there will be. */
 const OFTEN = 24;
+
+/** After so many failures in a row, over at least such a time, a schedule is turned off. A short outage is not enough. */
+const HOPELESS = { failures: 10, ms: 24 * 60 * MINUTE };
+export const isHopeless = (s: Pick<Schedule, "failures" | "failing_since" | "paused">, now: Date) =>
+	!s.paused &&
+	s.failures >= HOPELESS.failures &&
+	s.failing_since !== null &&
+	now.getTime() - s.failing_since.getTime() >= HOPELESS.ms;
 
 export const nextRun = (s: Pick<Schedule, "cron" | "once_at">, after: Date) =>
 	s.cron === null ? s.once_at : new Cron(s.cron, { timezone: me().timeZone }).nextRun(after);
@@ -51,6 +60,9 @@ export function moment(value: string): Date | undefined {
 	const found = at(day, time);
 	return !Number.isNaN(found.getTime()) && local(found).time === time ? found : undefined;
 }
+
+/** Nothing went wrong yet. */
+const FRESH = { failures: 0, idle: 0, failing_since: null };
 
 /** The owner's schedules. They change by talking to the assistant, or with `npm run schedule`. */
 export class Schedules {
@@ -93,8 +105,7 @@ export class Schedules {
 		const next = nextRun(p, now)?.getTime() ?? null;
 		return this.#set(id, {
 			...columns(p),
-			failures: 0,
-			idle: 0,
+			...FRESH,
 			next_at: sql`case when not ${schedules.paused} then ${next} end`,
 		});
 	}
@@ -107,7 +118,7 @@ export class Schedules {
 
 	async setPaused(id: number, paused: boolean, now = new Date()): Promise<Schedule | undefined> {
 		const old = await this.get(id);
-		return old && this.#set(id, { paused, next_at: paused ? null : nextRun(old, now) });
+		return old && this.#set(id, paused ? { paused, next_at: null } : { ...FRESH, paused, next_at: nextRun(old, now) });
 	}
 
 	/** Runs it soon, whether or not it is paused. */
@@ -119,11 +130,28 @@ export class Schedules {
 		return (await this.#db.delete(schedules).where(eq(schedules.id, id)).returning())[0];
 	}
 
+	/** After the model worked on it, or could not. */
+	ended(id: number, ok: boolean, now = new Date()): Promise<Schedule | undefined> {
+		return this.#set(
+			id,
+			ok
+				? FRESH
+				: {
+						failures: sql`${schedules.failures} + 1`,
+						failing_since: sql`coalesce(${schedules.failing_since}, ${now.getTime()})`,
+					},
+		);
+	}
+
 	/** After a check. Dropped when the owner changed what to look at in the meantime. */
-	async saw(s: Schedule, { seen, failures, idle }: Pick<Schedule, "seen" | "failures" | "idle">): Promise<void> {
-		await this.#db
+	async saw(
+		s: Schedule,
+		{ seen, failures, idle }: Pick<Schedule, "seen" | "failures" | "idle">,
+		now = new Date(),
+	): Promise<Schedule | undefined> {
+		const rows = await this.#db
 			.update(schedules)
-			.set({ seen, failures, idle })
+			.set({ seen, failures, idle, failing_since: failures === 0 ? null : (s.failing_since ?? now) })
 			.where(
 				and(
 					eq(schedules.id, s.id),
@@ -131,7 +159,9 @@ export class Schedules {
 					sql`${schedules.check_tool} is not distinct from ${s.check_tool}`,
 					sql`${schedules.check_args} is not distinct from ${s.check_args && cleanJson(s.check_args)}`,
 				),
-			);
+			)
+			.returning();
+		return rows[0];
 	}
 
 	/** Whether an earlier run has not even started yet. */
@@ -268,7 +298,8 @@ function way(s: Schedule): string {
 	if (s.check_tool) return words.watches(s.check_tool, JSON.stringify(s.check_args ?? {}));
 	return s.asks ? words.asks : words.reminds;
 }
-export function describe(s: Schedule): string {
+/** `channel`: the name of the one that gets the result. */
+export function describe(s: Schedule, channel?: string): string {
 	const words = say().schedules;
 	const state = s.paused ? words.off : words.next(s.next_at ? time(s.next_at) : "");
 	return [
@@ -278,6 +309,7 @@ export function describe(s: Schedule): string {
 		`${state}${s.run_once ? words.soon : ""}`,
 		`${way(s)}${s.with_requests ? words.withRequests : ""}: ${s.text}`,
 		...(s.until ? [words.until(s.until)] : []),
+		...(channel ? [words.goesTo(channel)] : []),
 	].join(" | ");
 }
 
@@ -292,6 +324,7 @@ const said = (value: unknown, max: number) =>
 	typeof value === "string" ? value.replaceAll("\0", "").trim().slice(0, max) : "";
 
 /**
+ * `topic_id`: the channel that gets the results, checked before; null: the main conversation.
  * What the owner asked for, on top of what the schedule was, or why it cannot be. `watching`: it keeps an eye on something,
  * and whether that can be looked at is still to be tried.
  */
@@ -317,6 +350,7 @@ export function planFrom(
 		with_requests: typeof args.with_requests === "boolean" ? args.with_requests : (old?.with_requests ?? false),
 		cron: cron || (once ? null : (old?.cron ?? null)),
 		once_at: once ?? (cron ? null : (old?.once_at ?? null)),
+		topic_id: args.topic_id === undefined ? (old?.topic_id ?? null) : (args.topic_id as number | null),
 	};
 	if (!plan.title || !plan.text || (!plan.cron && !plan.once_at)) return { wrong: words.incomplete };
 	if (watching) {
@@ -334,8 +368,12 @@ export function planFrom(
 export function scheduleTool(
 	kept: Schedules,
 	probes: Pick<Probes, "tool" | "look">,
-	paused: () => boolean = () => false,
+	{ paused, channels }: { paused?: () => boolean; channels?: Pick<DeskStore, "topic" | "topicNamed"> } = {},
 ): CatalogTool {
+	const shown = (s: Schedule) => {
+		const channel = s.topic_id === null ? undefined : channels?.topic(s.topic_id);
+		return describe(s, channel?.state === "open" ? channel.title : undefined);
+	};
 	const actions = ["list", "add", "change", "remove", "pause", "resume", "run"];
 	return {
 		name: "schedules",
@@ -347,7 +385,7 @@ export function scheduleTool(
 			"The owner's schedules with you: a reminder, work you do by yourself and report on, or something you watch and only mention when it changes. " +
 			"Not the meetings in a calendar. list = show, add, change, remove = delete for good, pause = turn off, " +
 			"resume = turn on, run = try it now. Add, change, delete, turn on or off only when the owner says so. " +
-			"When it runs, you can only read services and report; you cannot write or send. Results go to the conversation for notices.",
+			"When it runs, you can only read services and report; you cannot write or send.",
 		parameters: {
 			type: "object",
 			properties: {
@@ -392,6 +430,11 @@ export function scheduleTool(
 					type: "string",
 					description: "For watch. When to stop, such as 'the PR is merged'. The schedule then deletes itself",
 				},
+				channel: {
+					type: "string",
+					description:
+						'The exact name of the owner\'s channel that gets the results; "" for the main conversation, which is usual. When the owner asks in a channel for something that is about its matter, name that channel',
+				},
 				with_requests: { type: "boolean", description: "Also send the list of requests that wait for the owner" },
 			},
 			required: ["action"],
@@ -401,10 +444,10 @@ export function scheduleTool(
 			const action = String(args.action);
 			if (action === "list") {
 				const all = await kept.all();
-				const note = paused()
+				const note = paused?.()
 					? "The owner paused everything on the web page, so none of these runs until they end that.\n"
 					: "";
-				return textResult(note + (all.map(describe).join("\n") || "There are no schedules."));
+				return textResult(note + (all.map(shown).join("\n") || "There are no schedules."));
 			}
 			const id = Number(args.id);
 			const old = action === "add" ? undefined : Number.isSafeInteger(id) ? await kept.get(id) : undefined;
@@ -416,7 +459,7 @@ export function scheduleTool(
 					runs > OFTEN
 						? `\nThis schedule calls the model about ${runs} times in the next 24 hours. Tell the owner this number.`
 						: "";
-				return textResult(`${what}: ${describe(s)}${often}${note}`);
+				return textResult(`${what}: ${shown(s)}${often}${note}`);
 			};
 			if (action === "remove") return answer("Deleted", await kept.remove(id));
 			if (action === "run") return answer("Will run within 15 seconds", await kept.runOnce(id));
@@ -428,7 +471,15 @@ export function scheduleTool(
 			if (action !== "add" && action !== "change")
 				return textResult(`action must be one of: ${actions.join(", ")}.`, true);
 
-			const planned = planFrom(args, old);
+			let topic_id: number | null | undefined;
+			if (typeof args.channel === "string") {
+				const name = args.channel.trim();
+				const channel = name ? channels?.topicNamed(name) : undefined;
+				if (name && channel?.state !== "open")
+					return textResult("There is no open channel with this name. Give the exact name of one.", true);
+				topic_id = channel?.id ?? null;
+			}
+			const planned = planFrom({ ...args, topic_id }, old);
 			if ("wrong" in planned) return textResult(planned.wrong, true);
 			const { plan, watching } = planned;
 			const check = args.check as Check | undefined;

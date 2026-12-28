@@ -1228,3 +1228,14 @@ test("what the decision model is sure of holds for a single matter, and the writ
 		"with two matters nobody knows which was meant, and a request is never dropped",
 	);
 });
+
+test("what a schedule says goes to its channel, which gets a place in the chat app, or else to the main one", async () => {
+	const main = await store.threadAt(HOME);
+	assert.equal(await desk.conversation(null), main);
+	const { id, thread_id } = desks.createTopic("Trang thanh toán", "");
+	assert.deepEqual([await desk.conversation(id), await desk.conversation(id)], [thread_id, thread_id]);
+	assert.deepEqual(board.topics, ["Trang thanh toán"], "made once");
+	assert.equal(desks.homeOf(id), "telegram:1:1");
+	desks.closeTopic(id);
+	assert.equal(await desk.conversation(id), main);
+});
