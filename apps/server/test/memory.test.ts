@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { classify, Memory } from "../src/memory/memory.ts";
+import { classify } from "../src/memory/guard.ts";
+import { Memory } from "../src/memory/memory.ts";
+import { Noted } from "../src/memory/noted.ts";
 import { Search, searchTool } from "../src/memory/search.ts";
-import type { CatalogTool } from "../src/tools.ts";
+import { type BoardCard, HomeGone } from "../src/plugin.ts";
+import { type CatalogTool, callContext } from "../src/tools.ts";
 import { database } from "./helpers.ts";
 
 // The cases of integrations/test_memory_guard.py.
@@ -64,7 +67,7 @@ test("notes: guarded, replaced when no longer true, and gone when Minh says so",
 			const { content, isError } = await tool.execute("1", args as never);
 			return `${isError ? "LỖI " : ""}${content.map((c) => ("text" in c ? c.text : "")).join("")}`;
 		};
-		const [remember, forget] = memory.tools() as [CatalogTool, CatalogTool];
+		const [remember, read, forget] = memory.tools() as [CatalogTool, CatalogTool, CatalogTool];
 		assert.equal(await memory.forConversation(), "");
 		assert.match(await run(remember, { content: "Dự án: Atlas token mẫu" }), /^LỖI Not stored/);
 		assert.match(await run(remember, { content: "Dự án: Atlas", aliases: "mật khẩu Atlas" }), /^LỖI Not stored/);
@@ -77,11 +80,30 @@ test("notes: guarded, replaced when no longer true, and gone when Minh says so",
 		await run(remember, { content: "Sở thích: Anh thích cà phê", replaces: 1 });
 		assert.equal(await memory.forConversation(), "[N2] Sở thích: Anh thích cà phê");
 		assert.match(await run(search, { query: "trà", in: ["notes"] }), /N1 .* no longer true since/i);
-		assert.equal(await run(forget, { id: 2 }), "Deleted: Sở thích: Anh thích cà phê");
-		assert.match(await run(forget, { id: 2 }), /^LỖI/);
+		assert.equal(await run(forget, { id: "N2" }), "Deleted: Sở thích: Anh thích cà phê");
+		assert.match(await run(forget, { id: "N2" }), /^LỖI/);
 		assert.equal(await memory.forConversation(), "", "what it replaced stays history");
 
-		for (let i = 0; i < 40; i++) await memory.add(`Dự án: ${i} ${"dài ".repeat(35)}`, "");
+		// The longer part takes ordinary words that the line does not, but nothing that looks like a key.
+		const why = "Vì token hết hạn sau 7 ngày.\nHỏi An khi cần đổi email gửi.";
+		const line = { content: "Quyết định: Atlas dùng Go", detail: why };
+		assert.match(
+			await run(remember, { ...line, detail: ["khoá là xoxb", "1234567890", "abcdefghij"].join("-") }),
+			/^LỖI Not stored/,
+		);
+		assert.equal(await run(remember, line), "Stored as [N3].");
+		assert.equal(await memory.forConversation(), "[N3, more] Quyết định: Atlas dùng Go");
+		assert.ok((await run(read, { ids: [3] })).endsWith(`)\n${why}`));
+		assert.match(await run(search, { query: "token" }), /N3 .* \| more: Vì token hết hạn/);
+		const changed = await run(remember, { content: "Quyết định: Atlas dùng Rust", replaces: 3 });
+		assert.ok(changed.endsWith(why), "says what is lost, so that it can be kept");
+		assert.match(
+			await run(read, { ids: [3, 4] }),
+			/^\[N3\] .*NO LONGER TRUE[\s\S]*\[N4\] Quyết định: Atlas dùng Rust \([^)]*\)$/,
+		);
+		assert.match(await run(read, { ids: [99] }), /^LỖI/);
+
+		for (let i = 0; i < 40; i++) await memory.add({ content: `Dự án: ${i} ${"dài ".repeat(35)}` });
 		const shown = await memory.forConversation();
 		assert.ok(shown.length < 4200);
 		assert.match(shown, /^\[N\d+\] Dự án: 39 [\s\S]*\d+ older notes/);
@@ -116,6 +138,56 @@ test("old chats: a question with its answer, never the one being answered or a b
 			[["quán nào gần nhà", "Có quán Phở Thìn"]],
 		);
 		assert.deepEqual(await find("bí ẩn"), []);
+	} finally {
+		await drop();
+	}
+});
+
+test("what is remembered in a chat is shown there with a button, and the card follows the note", async () => {
+	const { db, store, drop } = await database();
+	try {
+		const memory = new Memory(db);
+		const [cards, texts]: [Map<string, BoardCard>, string[]] = [new Map(), []];
+		let hasCards = true;
+		const noted = new Noted(memory, store, {
+			createTopic: async () => "",
+			post: async (_home, card) => {
+				if (!hasCards) throw new HomeGone();
+				cards.set(String(cards.size + 1), card);
+				return String(cards.size);
+			},
+			edit: async (_home, ref, card) => void cards.set(ref, card),
+			deliver: async (_home, text) => void texts.push(text),
+		});
+		const [remember] = memory.tools() as [CatalogTool];
+		const thread = await store.threadAt("chat:1");
+		const say = (args: object, where = thread) =>
+			callContext.run({ thread: where, confirm: async () => false }, () => remember.execute("1", args as never));
+
+		await say({ content: "Sở thích: Anh thích trà", detail: "Trà ô long" });
+		await noted.idle();
+		assert.equal(cards.get("1")!.text, "🧠 Em ghi nhớ: Sở thích: Anh thích trà\nTrà ô long");
+		assert.deepEqual(cards.get("1")!.buttons, [[{ label: "Quên", data: "note:forget:1" }]]);
+		await say({ content: "Sở thích: Anh thích trà", detail: "Trà ô long" });
+		await noted.idle();
+		assert.equal(cards.size, 1, "nothing new, nothing to tell");
+
+		await say({ content: "Sở thích: Anh thích cà phê", replaces: 1 });
+		await noted.idle();
+		assert.match(cards.get("1")!.text, /Đã có bản mới hơn$/);
+		assert.equal(cards.get("1")!.buttons, undefined);
+		await memory.forget(2);
+		await noted.idle();
+		assert.match(cards.get("2")!.text, /Đã quên$/);
+
+		await say({ content: "Sở thích: Anh thích nước" }, await store.createThread(null));
+		await memory.add({ content: "Sở thích: Anh thích bia" });
+		await noted.idle();
+		assert.equal(cards.size, 2, "the web shows its own");
+		hasCards = false;
+		await say({ content: "Sở thích: Anh thích sữa" });
+		await noted.idle();
+		assert.deepEqual(texts, ["🧠 Em ghi nhớ: Sở thích: Anh thích sữa"]);
 	} finally {
 		await drop();
 	}

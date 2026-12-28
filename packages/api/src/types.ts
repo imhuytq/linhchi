@@ -149,12 +149,26 @@ export interface ScheduleInput {
 	until?: string;
 }
 export interface MemoryInfo {
-	notes: { id: number; content: string; at: string }[];
+	notes: {
+		id: number;
+		content: string;
+		/** Background and reasons; "" when there is no more to say. */
+		detail: string;
+		/** The conversation it was learned in; null when the owner wrote it down themselves. */
+		thread: string | null;
+		at: string;
+	}[];
 	/** What a note may start with, followed by ": ". */
 	labels: { personal: readonly string[]; work: readonly string[] };
 	maxLength: number;
+	maxDetail: number;
 	/** proposed: the assistant asks whether it is so; answered with the buttons habit:yes:ID and habit:no:ID. */
 	habits: { id: number; subject: string; rule: string; proposed: boolean }[];
+}
+/** Lasting facts that others said where the owner was present, the latest or best matching ones first. */
+export interface HeardList {
+	total: number;
+	heard: { id: number; content: string; by: string; place: string; at: string; link: string | null }[];
 }
 export interface ScriptInfo {
 	name: string;

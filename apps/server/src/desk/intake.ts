@@ -5,9 +5,10 @@ import { errorKind, log } from "../log.ts";
 import type { Search } from "../memory/search.ts";
 import { type BoardCard, type Heard, type Hit, type Inbox, PlaceGone } from "../plugin.ts";
 import type { DeskStore, Item, Place } from "./desk-store.ts";
+import { keep } from "./facts.ts";
 import { file, unread } from "./filing.ts";
 import { byOthers, Reader } from "./reader.ts";
-import type { Matter } from "./triage.ts";
+import type { Fact, Matter } from "./triage.ts";
 
 const MINUTE = 60_000;
 /** Search is asked again about the last minutes, in case a message was indexed late. */
@@ -189,32 +190,39 @@ export class Intake {
 		const label = await inbox.place(place.channel);
 		const [channels, ideas] = [this.#desk.openTopics(), this.#desk.ideas()];
 		const said = first.lines.filter((l) => l.isNew).map((l) => l.text);
+		const done = this.#desk.closedIn(place);
+		const isNews = (i: Item) => !done.some((d) => d.id === i.id);
 		const known = {
 			open,
 			channels,
 			ideas,
 			label,
-			settled: this.#desk.settledLately(),
-			past: others ? await this.#past(said.join("\n"), place) : [],
+			settled: this.#desk.settledLately().filter(isNews),
+			done,
+			past: others ? (await this.#past(said.join("\n"), place)).filter(isNews) : [],
+			facts: this.#desk.heardIn(place.key),
 			habits: this.#desk.habitLines(),
 			corrections: this.#desk.corrections(),
 		};
 		let { lines } = first;
 		let matters: Matter[] | undefined;
+		let facts: Fact[] = [];
 		let failure: unknown;
 		try {
 			const called = () => this.#calls.push(now.getTime());
-			({ matters, lines } = await reader.matters(place, lines, known, now, called));
+			({ matters, facts, lines } = await reader.matters(place, lines, known, now, called));
 		} catch (error) {
 			failure = error;
 		}
 		if (!matters) {
 			if (!this.#failed(place.key, !failure, now, failure)) return;
 			matters = others ? [unread(label)] : []; // say so rather than drop it unseen
+			facts = [];
 		}
 		this.#failures.delete(place.key);
 
-		const { changed, added } = this.#desk.atomically((desk) => {
+		const me = facts.length > 0 ? await inbox.owner() : "";
+		const { changed, added, kept } = this.#desk.atomically((desk) => {
 			const result = file(desk, {
 				place,
 				service: inbox.service,
@@ -226,10 +234,11 @@ export class Intake {
 				past: known.past,
 				now,
 			});
+			const kept = keep(desk, { place, label, me, lines, facts });
 			desk.markHandled(place.key, until, now);
-			return result;
+			return { ...result, kept };
 		});
-		log("desk.read", { messages: lines.filter((l) => l.isNew).length, matters: matters.length, added });
+		log("desk.read", { messages: lines.filter((l) => l.isNew).length, matters: matters.length, added, kept });
 		for (const { item, card } of changed) await this.#o.changed(item, card);
 	}
 

@@ -88,7 +88,7 @@ export class Approvals {
 	withConfirm<T>(threadId: string, origin: Origin, signal: AbortSignal, work: () => Promise<T>): Promise<T> {
 		const confirm = async (tool: string, question: string) =>
 			origin === "owner" && this.#confirm(threadId, tool, question, signal);
-		return callContext.run({ confirm }, work);
+		return callContext.run({ thread: threadId, confirm }, work);
 	}
 
 	async #confirm(threadId: string, tool: string, question: string, signal: AbortSignal): Promise<boolean> {

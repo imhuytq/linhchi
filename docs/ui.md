@@ -59,7 +59,7 @@ in `said`.
 | Approvals | `GET /approvals`, `GET /approvals/:id/diff`, `POST /approvals/:id` (`approve`) |
 | Channels (`topic` in the code) | `GET /topics`, `GET /topics/:id/recent` (0: the main conversation), `POST /topics` (`title`, `about`), `POST /topics/:id` (`title`, `about`, `closed`), `POST /threads/:id/seen` |
 | Requests | `GET /desk`, `GET /requests/:id/choices`, `POST /desk/press` (`data` of a button), `POST /drafts/:id/send` (`text`) |
-| Schedules, memory, scripts, skills | `GET /schedules`, `/memory`, `/scripts`, `/skills` |
+| Schedules, memory, scripts, skills | `GET /schedules`, `/memory`, `/heard?q=…` (what other people said), `/scripts`, `/skills` |
 | Accounts, profile, costs | `GET /accounts`, `/plugins`, `/profile`, `/costs?days=30` |
 | What changed | `GET /events` (SSE): the text being written, and which part to fetch again |
 

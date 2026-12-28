@@ -3,7 +3,7 @@ import { afterEach, test } from "node:test";
 import { triagePrompt } from "../src/desk/triage.ts";
 import { workTime } from "../src/desk/worktime.ts";
 import { say } from "../src/i18n/say.ts";
-import { classify } from "../src/memory/memory.ts";
+import { classify } from "../src/memory/guard.ts";
 import { persona } from "../src/persona.ts";
 import { changeProfile, type Profile, setProfile } from "../src/profile.ts";
 import { nextRun } from "../src/schedules/schedules.ts";

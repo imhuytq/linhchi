@@ -1,92 +1,53 @@
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import type { Db } from "../db.ts";
-import { en } from "../i18n/en.ts";
 import { say } from "../i18n/say.ts";
-import { vi } from "../i18n/vi.ts";
 import { errorKind, log } from "../log.ts";
-import { NOW, notes } from "../schema.ts";
-import { type CatalogTool, textResult } from "../tools.ts";
+import { heard, NOW, notes, nul } from "../schema.ts";
+import { local } from "../time.ts";
+import { type CatalogTool, callContext, textResult } from "../tools.ts";
+import { checkDetail, classify, MAX_DETAIL, MAX_LEN } from "./guard.ts";
 
-// Rules carried over from integrations/memory_guard.py. They reduce, not eliminate, the chance of storing secrets.
-export const MAX_LEN = 175;
-const CATEGORIES = ["personal", "work"] as const;
-type Category = (typeof CATEGORIES)[number];
-/** Labels of every language count, so notes stay valid when the owner changes theirs. */
-const LABELS = [en, vi({ self: "", owner: "" })].flatMap(({ memory }) =>
-	CATEGORIES.flatMap((category) => memory.labels[category].map((label) => ({ category, label }))),
-);
-
-const W = "[\\p{L}\\p{N}_]"; // Python's \w; JavaScript's \b and \w are ASCII only
-const word = (body: string, flags = "u") => new RegExp(`(?<!${W})(?:${body})(?!${W})`, flags);
-
-const WORK_TERMS = word(
-	"cong ty|cong viec|du an|slack|work|deadline|team|nhom|phong ban|dong nghiep|project|company|" +
-		"nha cung cap|bao cao noi bo|hop|lich hop|trien khai|doanh nghiep|nhan vien|doi tac|khach|giam doc|" +
-		"repository|production|may chu",
-);
-const SENSITIVE = [
-	word(
-		"tuyet mat|han che pho bien|khong chia se|restricted|proprietary|access code|passcode|" +
-			"api[ -]?key|apikey|signature|webhook secret|credential|thong tin lien he|ho so nhan su|" +
-			"bang luong|loi nhuan|bien loi nhuan|gia tri hop dong",
-	),
-	word(
-		`secret|confidential|private|internal|password|passphrase|credential${W}*|key|token|auth${W}*|` +
-			"bearer|otp|pin|cookie|session|salary|client|customer|nda|contract|mat khau|mat ma|khoa|bi mat|" +
-			"bao mat|noi bo|nhay cam|tai khoan|khach hang|doi tac|thu nhap|hop dong|ngan sach|doanh thu|" +
-			"tai chinh|chi phi|don gia|gia ban|gia mua|sdt|dien thoai|dia chi|email|ma nguon|ma truy cap|" +
-			"du lieu ca nhan|cmnd|cccd|ho chieu|so the|stk",
-	),
-	word(
-		"account (?:number|details)|bank account|credit card|debit card|card number|social security|ssn|passport|" +
-			"phone|address|wages?|income|budget|revenue|profit|price|source code|customers|clients",
-	),
-	new RegExp(`\\p{Nd}{5}|${W}{15}|_|//|${W}\\.${W}|(?:\\p{Nd}[ .-]*){9}|[A-Za-z0-9+/]{24,}`, "u"),
-];
-
-const plain = (text: string) => text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replaceAll("đ", "d");
-
-/** The note's category and label; throws a reason that is safe to show. */
-export function classify(input: string): { category: Category; label: string; content: string } {
-	const words = say().memory;
-	if (input.includes("\n") || [...input].length > MAX_LEN) throw new Error(words.tooLong(MAX_LEN));
-	const content = input.trim().normalize("NFC");
-	const match = LABELS.find(({ label }) => content.startsWith(`${label}: `));
-	if (!match) throw new Error(words.label(CATEGORIES.flatMap((c) => words.labels[c]).join(", ")));
-	const body = content.slice(match.label.length + 2).trim();
-	if (!/^[\p{L}\p{N}_ ,./()+–:%#&'’-]{2,175}$/u.test(body)) throw new Error(words.characters);
-	const lower = content.toLowerCase();
-	if (word("lương|luong").test(lower) || word("mật").test(lower)) throw new Error(words.salary);
-	let text = plain(content);
-	if (match.category === "personal" && WORK_TERMS.test(text)) throw new Error(words.isWork);
-	// Technology names, versions, times and dates are fine; other dotted names, addresses and long digit runs are not.
-	text = text.replace(/\b(node|next|vue|react|express|nuxt)\.js\b/g, "$1js").replace(/(?<!\w)\.net\b/g, "dotnet");
-	if (/\d+\.\d+\.\d+\.\d+/.test(text)) throw new Error(words.address);
-	text = text
-		.replace(/\bv?\d{1,3}(?:\.\d{1,3}){1,2}\b(?!\.\d)/g, "version")
-		.replace(/\b\d{1,2}[:/]\d{1,2}(?:\/\d{2,4})?\b/g, "time");
-	if (SENSITIVE.some((pattern) => pattern.test(text))) throw new Error(words.sensitive);
-	return { ...match, content };
+export type Note = Pick<typeof notes.$inferSelect, "id" | "content" | "detail" | "thread_id" | "created_at">;
+const NOTE = {
+	id: notes.id,
+	content: notes.content,
+	detail: notes.detail,
+	thread_id: notes.thread_id,
+	created_at: notes.created_at,
+};
+interface NewNote {
+	content: string;
+	/** Left out: that of the note it replaces. */
+	detail?: string | undefined;
+	aliases?: string | undefined;
+	replaces?: number | undefined;
+	thread?: string | undefined;
 }
-
-type Note = Pick<typeof notes.$inferSelect, "id" | "content" | "created_at">;
+/** What became of a note. */
+export type NoteChange = { what: "stored" | "replaced" | "forgotten"; note: Pick<Note, "id" | "content" | "detail"> };
 /** Put next to a message. More than this is left to search. */
 const MAX_SHOWN = 4000;
 
 /** Lasting facts about the owner and their work, one line each. */
 export class Memory {
 	readonly #db: Db;
+	readonly #listeners = new Set<(change: NoteChange, thread: string | undefined) => void>();
 	constructor(db: Db) {
 		this.#db = db;
 	}
 
+	/** Calls `listener` when a note changes, with the conversation where that happened. */
+	subscribe(listener: (change: NoteChange, thread: string | undefined) => void): void {
+		this.#listeners.add(listener);
+	}
+
+	#tell(change: NoteChange, thread?: string): void {
+		for (const listener of this.#listeners) listener(change, thread);
+	}
+
 	/** What is true now, the latest first. */
 	notes(): Promise<Note[]> {
-		return this.#db
-			.select({ id: notes.id, content: notes.content, created_at: notes.created_at })
-			.from(notes)
-			.where(isNull(notes.replaced_at))
-			.orderBy(desc(notes.id));
+		return this.#db.select(NOTE).from(notes).where(isNull(notes.replaced_at)).orderBy(desc(notes.id));
 	}
 
 	/** Every note while there are few, so that none is missed. A failure must not block the conversation. */
@@ -96,9 +57,9 @@ export class Memory {
 			const lines: string[] = [];
 			let length = 0;
 			for (const n of all) {
-				length += n.content.length + 10;
+				length += n.content.length + 16;
 				if (length > MAX_SHOWN) break;
-				lines.push(`[N${n.id}] ${n.content}`);
+				lines.push(`[N${n.id}${n.detail ? ", more" : ""}] ${n.content}`);
 			}
 			const left = all.length - lines.length;
 			return [...lines, ...(left > 0 ? [`(${left} older notes; find them with search_memory)`] : [])].join("\n");
@@ -109,48 +70,67 @@ export class Memory {
 	}
 
 	/**
-	 * Returns the id, or undefined when the note it should replace is not there. Without `aliases` it keeps those of
-	 * the note it replaces.
+	 * Returns the id, or undefined when the note it should replace is not there. What is left out stays as it was in the
+	 * note it replaces, or in the one that says the same already.
 	 */
-	async add(content: string, aliases?: string, replaces?: number): Promise<number | undefined> {
-		return this.#db.transaction((tx) => {
-			const inUse = isNull(notes.replaced_at);
-			const same = tx
-				.select({ id: notes.id })
-				.from(notes)
-				.where(and(eq(notes.content, content), inUse))
-				.get();
-			if (same && (replaces === undefined || replaces === same.id)) return same.id;
-			let known = "";
-			if (replaces !== undefined) {
-				const old = tx
-					.select({ aliases: notes.aliases })
+	async add({ content, detail, aliases, replaces, thread }: NewNote): Promise<number | undefined> {
+		const inUse = isNull(notes.replaced_at);
+		const changes: NoteChange[] = [];
+		const id = this.#db.transaction((tx) => {
+			const find = (which: ReturnType<typeof eq>) =>
+				tx
+					.select({ ...NOTE, aliases: notes.aliases })
 					.from(notes)
-					.where(and(eq(notes.id, replaces), inUse))
+					.where(and(which, inUse))
 					.get();
-				if (!old) return undefined;
-				known = old.aliases;
-			}
+			const same = find(eq(notes.content, content));
+			const old = replaces === undefined ? undefined : find(eq(notes.id, replaces));
+			if (replaces !== undefined && !old) return undefined;
+			const now = {
+				content,
+				detail: nul(detail ?? same?.detail ?? old?.detail ?? ""),
+				aliases: nul(aliases ?? same?.aliases ?? old?.aliases ?? ""),
+			};
 			const { id } =
 				same ??
 				tx
 					.insert(notes)
-					.values({ content, aliases: aliases ?? known })
-					.returning({ id: notes.id })
+					.values({ ...now, thread_id: thread ?? null })
+					.returning(NOTE)
 					.get();
-			if (replaces !== undefined)
-				tx.update(notes).set({ replaced_by: id, replaced_at: NOW }).where(eq(notes.id, replaces)).run();
+			if (same) tx.update(notes).set(now).where(eq(notes.id, id)).run();
+			if (!same || same.detail !== now.detail) changes.push({ what: "stored", note: { id, ...now } });
+			if (old && old.id !== id) {
+				tx.update(notes).set({ replaced_by: id, replaced_at: NOW }).where(eq(notes.id, old.id)).run();
+				changes.unshift({ what: "replaced", note: old });
+			}
 			return id;
 		});
+		for (const change of changes) this.#tell(change, thread);
+		return id;
 	}
 
 	/** Gone for good, unlike a note that was replaced. */
 	async forget(id: number): Promise<string | undefined> {
-		return this.#db.transaction((tx) => {
+		const gone = this.#db.transaction((tx) => {
 			tx.update(notes).set({ replaced_by: null }).where(eq(notes.replaced_by, id)).run();
-			const gone = tx.delete(notes).where(eq(notes.id, id)).returning({ content: notes.content }).get();
-			return gone?.content;
+			return tx.delete(notes).where(eq(notes.id, id)).returning(NOTE).get();
 		});
+		if (gone) this.#tell({ what: "forgotten", note: gone });
+		return gone?.content;
+	}
+
+	/** The same for something others said. */
+	async forgetHeard(id: number): Promise<string | undefined> {
+		return this.#db.delete(heard).where(eq(heard.id, id)).returning({ content: heard.content }).get()?.content;
+	}
+
+	async #read(ids: number[]) {
+		return this.#db
+			.select({ ...NOTE, replaced_at: notes.replaced_at })
+			.from(notes)
+			.where(inArray(notes.id, ids))
+			.orderBy(notes.id);
 	}
 
 	tools(): CatalogTool[] {
@@ -163,14 +143,16 @@ export class Memory {
 				access: "direct", // guarded by classify(); notes need no approval, by the owner's choice
 				ownerOnly: true,
 				description:
-					`Stores a lasting note in the owner's language: one line, at most ${MAX_LEN} characters, starting with a label and ": ". ` +
+					`Stores a lasting note in the owner's language. content: one line, at most ${MAX_LEN} characters, starting with a label and ": ". ` +
 					`Private matters: ${labels.personal.join(", ")}. Work: ${labels.work.join(", ")}. ` +
-					"No secrets, finances, contact details or passing things. " +
-					"When an old note is no longer true, use replaces instead of adding another.",
+					"detail: the background, reasons and steps, when there is more to know than the line says. " +
+					"No secrets, finances, contact details or passing things. When a note is no longer true or can be made better, " +
+					"use replaces instead of adding another; give its detail again as far as that is still true.",
 				parameters: {
 					type: "object",
 					properties: {
 						content: { type: "string" },
+						detail: { type: "string", description: `At most ${MAX_DETAIL} characters, may have several lines` },
 						aliases: {
 							type: "string",
 							description:
@@ -181,23 +163,54 @@ export class Memory {
 					required: ["content"],
 					additionalProperties: false,
 				},
-				execute: async (_id, args: { content: string; aliases?: string; replaces?: number }) => {
+				execute: async (_id, args: { content: string; detail?: string; aliases?: string; replaces?: number }) => {
 					let content: string;
+					let detail = "";
 					let aliases = "";
 					try {
 						({ content } = classify(args.content));
+						detail = checkDetail(args.detail ?? "");
 						// Under a work label, where only secrets and the like are refused.
 						if (args.aliases?.trim())
 							aliases = classify(`Project: ${args.aliases.trim().slice(0, 160)}`).content.slice("Project: ".length);
 					} catch (error) {
 						return textResult(
-							`Not stored: ${(error as Error).message}. If it is sensitive, leave it; do not try another wording.`,
+							`Not stored: ${(error as Error).message}. Leave out secrets, money and contact details, whatever the wording. ` +
+								"If it is none of these, say it in the line in more general words and put the exact ones into detail.",
 							true,
 						);
 					}
-					const id = await this.add(content, aliases, args.replaces);
-					if (id === undefined) return textResult(`There is no note N${args.replaces} in use.`, true);
-					return textResult(`Stored as [N${id}].`);
+					const { replaces } = args;
+					const [old] = replaces === undefined ? [] : await this.#read([replaces]);
+					const thread = callContext.getStore()?.thread;
+					const id = await this.add({ content, detail, replaces, thread, ...(aliases ? { aliases } : {}) });
+					if (id === undefined) return textResult(`There is no note N${replaces} in use.`, true);
+					const lost = old?.detail && !detail ? ` Its longer part is gone with the old note: ${old.detail}` : "";
+					return textResult(`Stored as [N${id}].${lost}`);
+				},
+			},
+			{
+				name: "read_note",
+				label: say().tools.readNote,
+				service: "core",
+				access: "read",
+				ownerOnly: true,
+				description: "Opens notes in full, with the longer part of those marked “more”.",
+				parameters: {
+					type: "object",
+					properties: {
+						ids: { type: "array", items: { type: "integer" }, description: "Such as [3, 8] for N3 and N8" },
+					},
+					required: ["ids"],
+					additionalProperties: false,
+				},
+				execute: async (_id, args: { ids: number[] }) => {
+					const found = await this.#read(args.ids.slice(0, 20));
+					const lines = found.map(
+						(n) =>
+							`[N${n.id}] ${n.content} (${local(n.created_at).day}${n.replaced_at ? ", NO LONGER TRUE" : ""})${n.detail && `\n${n.detail}`}`,
+					);
+					return textResult(lines.join("\n\n") || "There is no such note.", found.length === 0);
 				},
 			},
 			{
@@ -207,15 +220,17 @@ export class Memory {
 				access: "direct",
 				ownerOnly: true,
 				description:
-					"Deletes a note for good, when the owner says to forget it. For something that changed, use remember with replaces.",
+					"Deletes a note (N), or something that others said (H), for good, when the owner says to forget it. " +
+					"For something that changed, use remember with replaces.",
 				parameters: {
 					type: "object",
-					properties: { id: { type: "integer", description: "Such as 3 for [N3]" } },
+					properties: { id: { type: "string", pattern: "^[NH]\\d{1,9}$", description: "Such as N3 or H12" } },
 					required: ["id"],
 					additionalProperties: false,
 				},
-				execute: async (_id, args: { id: number }) => {
-					const content = await this.forget(args.id);
+				execute: async (_id, args: { id: string }) => {
+					const number = Number(args.id.slice(1));
+					const content = await (args.id.startsWith("H") ? this.forgetHeard(number) : this.forget(number));
 					return content ? textResult(`Deleted: ${content}`) : textResult("There is no such note.", true);
 				},
 			},

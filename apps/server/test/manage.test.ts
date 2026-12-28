@@ -16,6 +16,7 @@ import { DeskStore } from "../src/desk/desk-store.ts";
 import { SINCE } from "../src/desk/intake.ts";
 import { asker } from "../src/engine/ask.ts";
 import { Memory } from "../src/memory/memory.ts";
+import { Search } from "../src/memory/search.ts";
 import { definePlugin } from "../src/plugin.ts";
 import { DEFAULT, loadProfile, me, setProfile } from "../src/profile.ts";
 import { Schedules } from "../src/schedules/schedules.ts";
@@ -69,6 +70,8 @@ function open(over: Partial<Managed> = {}) {
 		store,
 		schedules: new Schedules(db),
 		memory: new Memory(db),
+		search: new Search(db),
+		link: async (source) => `https://chat/${source.message_ts}`,
 		habits: new DeskStore(db),
 		scripts: new Scripts(db),
 		skills: new Skills("/nowhere"),
@@ -94,6 +97,7 @@ test("nothing here opens without the key", async () => {
 	for (const path of [
 		"/schedules",
 		"/memory",
+		"/heard",
 		"/scripts",
 		"/skills",
 		"/settings",
@@ -108,6 +112,7 @@ test("nothing here opens without the key", async () => {
 		"/schedules",
 		"/schedules/1/run",
 		"/notes/1/remove",
+		"/heard/1/remove",
 		"/accounts",
 		"/accounts/chat/sign-in",
 		"/profile",
@@ -165,7 +170,7 @@ test("schedules: added, changed, paused and removed under the same rules as in a
 test("memory: notes pass the guard, a changed one replaces the old, habits can be taught", async () => {
 	const { get, post } = open();
 	const { memory } = open().managed;
-	const first = (await memory.add("Sở thích: Anh thích trà", "tea, đồ uống"))!;
+	const first = (await memory.add({ content: "Sở thích: Anh thích trà", detail: "Ô long", aliases: "tea, đồ uống" }))!;
 	const refused = await post("/notes", { content: "Dự án: mật khẩu là abc" });
 	assert.equal(refused.status, 422);
 	assert.match(refused.said, /mật/);
@@ -173,12 +178,20 @@ test("memory: notes pass the guard, a changed one replaces the old, habits can b
 	assert.equal((await post("/notes", { content: "Sở thích: Anh thích nước", replaces: first })).status, 404);
 	const { notes } = await get("/memory");
 	assert.deepEqual(
-		notes.map((n: any) => n.content),
-		["Sở thích: Anh thích cà phê"],
+		notes.map((n: any) => [n.content, n.detail]),
+		[["Sở thích: Anh thích cà phê", "Ô long"]],
+	);
+	const same = { content: "Sở thích: Anh thích cà phê", replaces: notes[0].id };
+	assert.equal((await post("/notes", { ...same, detail: ["xoxb", "1234567890", "abcdefghij"].join("-") })).status, 422);
+	assert.equal((await post("/notes", { ...same, detail: "Không đường" })).status, 200);
+	assert.deepEqual(
+		(await get("/memory")).notes.map((n: any) => [n.id, n.detail]),
+		[[notes[0].id, "Không đường"]],
+		"only the longer part changed",
 	);
 	const rows = sql("select aliases from notes where id = ?", notes[0].id);
 	assert.equal(rows[0].aliases, "tea, đồ uống", "still found by the same words");
-	const twin = (await memory.add("Sở thích: Anh thích bia"))!;
+	const twin = (await memory.add({ content: "Sở thích: Anh thích bia" }))!;
 	await post("/notes", { content: "Sở thích: Anh thích cà phê", replaces: twin });
 	assert.equal((await get("/memory")).notes.length, 1, "changed into one that is there already");
 	assert.equal((await post(`/notes/${notes[0].id}/remove`)).status, 200);
@@ -194,6 +207,26 @@ test("memory: notes pass the guard, a changed one replaces the old, habits can b
 	assert.deepEqual(await new DeskStore(db).habitLines(), ["An: gọi là An"]);
 	assert.equal((await post(`/habits/${taught.id}/remove`)).status, 200);
 	assert.equal((await get("/memory")).habits.length, 1);
+});
+
+test("what others said can be looked through and removed", async () => {
+	const { get, post } = open();
+	const desk = new DeskStore(db);
+	const place = { key: "chat:C1", account: "chat", channel: "C1", thread_ts: null, kind: "channel" } as const;
+	desk.markNew(place, "1.0", new Date(1000));
+	const fact = {
+		...{ aliases: "", said_by: "An", place_key: "chat:C1", place_label: "#chung", account: "chat", channel: "C1" },
+		...{ thread_ts: null, message_ts: "1.0", said_at: new Date(1000) },
+	};
+	assert.equal(desk.addHeard({ ...fact, content: "Dùng pnpm" }), true);
+	assert.equal(desk.addHeard({ ...fact, content: "dùng PNPM" }), false);
+	desk.addHeard({ ...fact, content: "Họp thứ Hai" });
+	assert.equal((await get("/heard")).heard.length, 2);
+	const { heard, total } = await get("/heard?q=pnpm");
+	assert.deepEqual([total, heard[0].content, heard[0].by, heard[0].link], [1, "Dùng pnpm", "An", "https://chat/1.0"]);
+	assert.equal((await post(`/heard/${heard[0].id}/remove`)).status, 200);
+	assert.equal((await post(`/heard/${heard[0].id}/remove`)).status, 404);
+	assert.equal((await get("/heard")).total, 1);
 });
 
 test("scripts can be read, changed and removed", async () => {

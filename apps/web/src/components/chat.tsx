@@ -1,6 +1,7 @@
-import { ArrowDownIcon, ArrowUpIcon, SquareIcon, WrenchIcon, XIcon } from "lucide-react";
+import { ArrowDownIcon, ArrowUpIcon, BrainIcon, SquareIcon, WrenchIcon, XIcon } from "lucide-react";
 import { type FormEvent, type KeyboardEvent, type ReactNode, useRef, useState } from "react";
 import { toast } from "sonner";
+import { useSave } from "@/components/form";
 import { Markdown } from "@/components/markdown";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
@@ -26,7 +27,16 @@ import {
 	TraceTitle,
 } from "@/components/ui/trace";
 import { say } from "@/i18n/say";
-import { type MessageInfo, stopThread, useApprovals, useLive, useMessages, useSend } from "@/lib/data";
+import {
+	type MemoryInfo,
+	type MessageInfo,
+	stopThread,
+	useApprovals,
+	useLive,
+	useMemory,
+	useMessages,
+	useSend,
+} from "@/lib/data";
 import { aboutRequest, toolLabel, when } from "@/lib/text";
 
 /** Something else that has its place in a conversation, by its time. */
@@ -76,6 +86,32 @@ function Steps({ tools }: { tools: string[] }) {
 				</TraceCollapsibleContent>
 			</TraceCollapsible>
 		</Trace>
+	);
+}
+
+/** What was learned here, and still counts. */
+function Remembered({ note }: { note: MemoryInfo["notes"][number] }) {
+	const words = say().memory;
+	const { save, busy } = useSave();
+	return (
+		<div className="flex items-start gap-2 text-xs text-muted-foreground">
+			<BrainIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+			<div className="min-w-0">
+				<p className="outside">
+					{words.remembered}: {note.content}
+				</p>
+				{note.detail && <p className="outside line-clamp-3 whitespace-pre-wrap">{note.detail}</p>}
+			</div>
+			<Button
+				size="xs"
+				variant="ghost"
+				className="-mt-1 shrink-0"
+				disabled={busy}
+				onClick={() => save(`/notes/${note.id}/remove`, {}, undefined, words.forgotten)}
+			>
+				{words.forget}
+			</Button>
+		</div>
 	);
 }
 
@@ -248,7 +284,11 @@ export function Chat({
 	const live = useLive(thread);
 	const asks = useApprovals().data?.some((a) => a.thread === thread) ?? false;
 	const working = running || (queued.length > 0 && !asks);
-	const rows = rowsOf(messages, entries);
+	const notes = (useMemory().data?.notes ?? [])
+		// Those from before the page would all stand at its top.
+		.filter((n) => n.thread === thread && (!hasNextPage || n.at >= (messages[0]?.at ?? "")))
+		.map((note) => ({ key: `note${note.id}`, at: note.at, node: <Remembered note={note} /> }));
+	const rows = rowsOf(messages, [...entries, ...notes]);
 	// The page scrolls to anchors it has not been to. An older message as one would pull the page back up to it.
 	const opened = useRef<number>(undefined);
 	if (!isPending) opened.current ??= messages.at(-1)?.id ?? 0;

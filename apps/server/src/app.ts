@@ -16,6 +16,7 @@ import { Engine } from "./engine/engine.ts";
 import { say } from "./i18n/say.ts";
 import { errorKind, log } from "./log.ts";
 import { Memory } from "./memory/memory.ts";
+import { Noted } from "./memory/noted.ts";
 import { Search, searchTool } from "./memory/search.ts";
 import { type Database, openAccounts } from "./open.ts";
 import { persona } from "./persona.ts";
@@ -67,6 +68,7 @@ export async function createApp({ db, store, unlock }: Database, terminal?: Chan
 	const inbox = (id: string) => accounts.having("inbox").find(([account]) => account === id)?.[1];
 
 	const memory = new Memory(db);
+	const noted = new Noted(memory, store, channels);
 	const search = new Search(db);
 	const schedules = new Schedules(db);
 	const deskStore = new DeskStore(db);
@@ -115,6 +117,7 @@ export async function createApp({ db, store, unlock }: Database, terminal?: Chan
 		code,
 		classify: askFor("requests"),
 		mainThread,
+		forget: async (note) => (await memory.forget(note)) !== undefined,
 		notify: (thread, text) => engine.notify(thread, text),
 	});
 	const box = new Box();
@@ -178,6 +181,8 @@ export async function createApp({ db, store, unlock }: Database, terminal?: Chan
 			store,
 			schedules,
 			memory,
+			search,
+			link: (source) => desk.link(source),
 			habits: deskStore,
 			scripts,
 			skills,
@@ -208,6 +213,7 @@ export async function createApp({ db, store, unlock }: Database, terminal?: Chan
 			desk.stop();
 			await Promise.race([desk.idle(), new Promise((resolve) => setTimeout(resolve, 20_000).unref())]);
 			await engine.close(20_000);
+			await noted.idle();
 			await accounts.close();
 			unlock();
 		},

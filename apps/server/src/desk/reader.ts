@@ -5,7 +5,7 @@ import type { Image, Inbox, InboxMessage } from "../plugin.ts";
 import { hideSecrets } from "../text.ts";
 import { when } from "../time.ts";
 import type { Item, Place, Topic } from "./desk-store.ts";
-import { type Matter, parseLook, parseTriage, triagePrompt, triageRequest } from "./triage.ts";
+import { type Fact, type Matter, parseFacts, parseLook, parseTriage, triagePrompt, triageRequest } from "./triage.ts";
 
 export interface Line {
 	message: InboxMessage;
@@ -17,7 +17,10 @@ export interface Line {
 interface Knowledge {
 	open: Item[];
 	settled: Item[];
+	/** Of this thread. */
+	done: Item[];
 	past: Item[];
+	facts: string[];
 	channels: Topic[];
 	ideas: Topic[];
 	habits: string[];
@@ -101,7 +104,7 @@ export class Reader {
 		known: Knowledge,
 		now: Date,
 		called: () => void,
-	): Promise<{ matters: Matter[] | undefined; lines: Line[] }> {
+	): Promise<{ matters: Matter[] | undefined; facts: Fact[]; lines: Line[] }> {
 		const pictures: { ts: string; image: Image }[] = [];
 		let note = "";
 		for (let call = 1; ; call++) {
@@ -116,7 +119,7 @@ export class Reader {
 				pictures.map((p) => p.image),
 			);
 			const look = mayLook ? parseLook(answer) : undefined;
-			if (!look) return { matters: parseTriage(answer), lines };
+			if (!look) return { matters: parseTriage(answer), facts: parseFacts(answer), lines };
 			log("desk.look", { older: look.older, images: look.images.length });
 			note = "";
 			for (const n of look.images) {
@@ -151,10 +154,12 @@ export class Reader {
 					`${i.asked_by}, ${i.place_label}: ${i.summary} ${i.refs.join(" ")}`,
 			})),
 			settled: known.settled.map((i) => `${i.summary} (${i.outcome})`),
+			done: known.done.map((i) => `${when(i.created_at)}, ${i.asked_by}: ${i.summary} → ${i.outcome}`),
 			past: known.past.map((i) => ({
 				id: i.id,
 				text: `${when(i.created_at)}, ${i.asked_by}: ${i.summary} (${i.outcome})`,
 			})),
+			facts: known.facts,
 			habits: known.habits,
 			corrections: known.corrections,
 			messages: lines.map((l) => {

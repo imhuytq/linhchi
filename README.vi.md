@@ -144,8 +144,12 @@ Cần Docker. Tạo image một lần, và mỗi khi `apps/server/box/Dockerfile
 
 Database giữ những gì trợ lý tự ghi, app gốc giữ nguyên văn. Không dùng Hindsight hay vector.
 
-- **Ghi chú** (`notes`): mỗi điều một dòng, qua bộ lọc chống lưu bí mật. Tất cả ghi chú đang đúng được đưa vào hội thoại, tối đa 4.000 ký tự, chỉ đưa lại khi có thay đổi. Điều mới thay điều cũ thì điều cũ được giữ kèm ngày hết đúng. Bạn bảo quên thì xoá hẳn.
-- **`search_memory`** tìm trong việc Slack, ghi chú và chat cũ. Không phân biệt dấu, hoa thường, thứ tự từ. Từ hiếm nặng điểm hơn, không bắt khớp đủ từ. Chat cũ chỉ gồm câu bạn hỏi và câu trả lời cuối, không gồm kết quả công cụ hay tin ngân hàng.
+Mọi hội thoại và kênh dùng chung một trí nhớ, trong cùng file SQLite.
+
+- **Ghi chú** (`notes`): điều bạn nói mà còn giúp ích về sau, trợ lý tự ghi lúc đang chat. Mỗi điều có một dòng ngắn, qua bộ lọc chống lưu bí mật, và có thể có thêm phần chi tiết tối đa 2.000 ký tự, chỉ chặn chuỗi có dạng mật khẩu hoặc khoá. Tất cả dòng ngắn đang đúng được đưa vào hội thoại, tối đa 4.000 ký tự, chỉ đưa lại khi có thay đổi; phần chi tiết chỉ mở khi cần. Mỗi lần ghi, chat hiện "ghi nhớ: …" kèm nút **Quên**. Điều mới thay điều cũ thì điều cũ được giữ kèm ngày hết đúng. Bạn bảo quên thì xoá hẳn.
+- **Điều nghe được** (`heard`): điều người khác đã chốt hoặc giải thích với nhau ở nơi trợ lý đang theo dõi, lấy ra trong chính lượt đọc tin nên không tốn thêm lượt gọi. Model chỉ viết lại nội dung; ai nói, ở đâu, lúc nào do code lấy từ tin gốc. Để riêng với ghi chú, không tự đưa vào hội thoại, chỉ hiện ra khi tìm, luôn kèm tên người nói và link. Không ghi tin của bot, tiền bạc, mật khẩu, liên hệ.
+- **Việc đã xong của chính thread đó:** thread có tin mới thì model được xem lại 10 việc đã xong gần nhất ở đó, không giới hạn thời gian.
+- **`search_memory`** tìm trong việc Slack, ghi chú, điều nghe được và chat cũ của mọi hội thoại, ngay trong SQLite. Không phân biệt dấu, hoa thường, thứ tự từ. Từ hiếm nặng điểm hơn, không bắt khớp đủ từ. Chat cũ chỉ gồm câu bạn hỏi và câu trả lời cuối, không gồm kết quả công cụ hay tin ngân hàng.
 - **Từ cùng nghĩa** (`aliases`): lúc ghi, model viết kèm 6 đến 10 cách gọi khác bằng tiếng Việt và tiếng Anh, nên "login" tìm ra "đăng nhập".
 - **Nhiều vòng:** chưa đủ thì trợ lý tìm tiếp ở Slack, Linear, GitHub, Notion, Drive, thư, mở ra đọc rồi mới trả lời. Cách làm nằm trong `apps/server/src/persona.ts`.
 
@@ -170,7 +174,7 @@ Vì vậy chưa thêm vector. Nên đo lại bằng câu hỏi thật của bạ
 ## Giao diện web
 
 - **Mọi thứ và từng kênh:** tin nhắn, việc, thẻ duyệt xếp theo thời gian. Nút "N đang chờ" chỉ hiện những gì cần bạn, gấp lên trước. Bút chì để sửa tên, mô tả hoặc đóng kênh. Trên điện thoại, danh sách kênh là trang đầu. **Hội thoại khác:** những cuộc trò chuyện không thuộc kênh nào.
-- **Lịch:** thêm, sửa, bật tắt, chạy thử, xoá. Lịch canh phải nhờ trợ lý tạo trong chat, sau đó sửa ở đây được. **Trí nhớ:** ghi chú và thói quen, qua cùng bộ lọc như khi trợ lý tự ghi. **Script:** xem, sửa, xoá; muốn chạy thì nhờ trong chat. **Kết nối:** thêm, sửa, tắt, gỡ tài khoản, bật tắt theo dõi, kênh và người không đọc, quyền của từng công cụ. **Cài đặt:** hồ sơ của bạn.
+- **Lịch:** thêm, sửa, bật tắt, chạy thử, xoá. Lịch canh phải nhờ trợ lý tạo trong chat, sau đó sửa ở đây được. **Trí nhớ:** ghi chú và thói quen, qua cùng bộ lọc như khi trợ lý tự ghi; tìm và xoá điều nghe được. **Script:** xem, sửa, xoá; muốn chạy thì nhờ trong chat. **Kết nối:** thêm, sửa, tắt, gỡ tài khoản, bật tắt theo dõi, kênh và người không đọc, quyền của từng công cụ. **Cài đặt:** hồ sơ của bạn.
 - **Chi phí** (bảng `spending`): mọi lượt gọi model, theo ngày của bạn và theo việc. Tính theo giá niêm yết nên có thể lệch hoá đơn. Phần trước khi có bảng này lấy lại từ hội thoại, không gồm các lượt phân loại Slack và nén.
 - Dùng chung dữ liệu với Telegram: bấm ở một nơi thì nơi kia đổi theo. Nhắn trên web vào hội thoại của Telegram thì câu trả lời cũng hiện ở Telegram.
 - **Dừng** bỏ cả tin và thẻ đang chờ của hội thoại đó, như `/stop`.
@@ -190,5 +194,5 @@ Vì vậy chưa thêm vector. Nên đo lại bằng câu hỏi thật của bạ
 
 - Nếu Telegram nhận tin nhưng mất kết nối trước khi báo lại, tin đó có thể hiện hai lần.
 - Hội thoại và kết quả công cụ lưu dạng thường trong file SQLite, chỉ tài khoản của bạn trên máy đọc được. Muốn mã hoá thì bật mã hoá ổ đĩa (FileVault).
-- Bộ lọc ghi nhớ giảm chứ không loại hết khả năng lưu nhầm bí mật.
+- Bộ lọc ghi nhớ giảm chứ không loại hết khả năng lưu nhầm bí mật. Điều nghe được có thể sai hoặc do người khác cố tình viết ra, nên chỉ được coi là lời của người đó.
 - Chỉ đọc tin chữ, chưa nhận ảnh, file, ghi âm.

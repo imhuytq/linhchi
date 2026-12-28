@@ -379,14 +379,45 @@ export const notes = sqliteTable(
 	"notes",
 	{
 		id: id(),
+		/** One line, which every conversation carries. */
 		content: text().notNull(),
+		/** Background and reasons, opened when needed. */
+		detail: text().notNull().default(""),
 		aliases: text().notNull().default(""),
+		/** The conversation it was learned in; null when the owner wrote it down themselves. */
+		thread_id: text(),
 		/** No longer true, kept as history. */
 		replaced_by: integer(),
 		replaced_at: time(),
 		created_at: now(),
 	},
 	(t) => [foreignKey({ name: "notes_replaced_by_fkey", columns: [t.replaced_by], foreignColumns: [t.id] })],
+);
+
+/**
+ * Lasting facts from what people write to each other where the owner is present. Kept apart from the notes: they are the
+ * word of whoever said them, and are only looked up, never put into a conversation by themselves.
+ */
+export const heard = sqliteTable(
+	"heard",
+	{
+		id: id(),
+		content: text().notNull(),
+		aliases: text().notNull().default(""),
+		/** By the accounts that wrote it, never by what the text claims. */
+		said_by: text().notNull(),
+		place_key: text().notNull(),
+		place_label: text().notNull(),
+		account: text().notNull(),
+		channel: text().notNull(),
+		thread_ts: text(),
+		message_ts: text().notNull(),
+		said_at: time().notNull(),
+	},
+	(t) => [
+		foreignKey({ name: "heard_place_key_fkey", columns: [t.place_key], foreignColumns: [places.key] }),
+		index("heard_place").on(t.place_key, t.id),
+	],
 );
 
 export const schedules = sqliteTable(

@@ -11,7 +11,7 @@ import type { Store } from "../store.ts";
 import { when } from "../time.ts";
 import type { CatalogTool } from "../tools.ts";
 import { Cards, waited } from "./cards.ts";
-import { type DeskStore, type Item, MAIN, type Topic } from "./desk-store.ts";
+import { type DeskStore, type Item, MAIN, type Source, type Topic } from "./desk-store.ts";
 import { habitCard, habitTool, learn } from "./habits.ts";
 import { Intake } from "./intake.ts";
 import { choices, recent, requests, topicInfo } from "./overview.ts";
@@ -23,7 +23,7 @@ import { isWorkTime, workTime } from "./worktime.ts";
 const MINUTE = 60_000;
 const LEARNED = "habits_learned";
 /** What a button carries: kind, action, number, and for some where to. */
-export const BUTTON = /^(item|draft|habit|topic):([a-z]+):(\d{1,9})(?::(\d{1,9}|new))?$/;
+export const BUTTON = /^(item|draft|habit|topic|note):([a-z]+):(\d{1,9})(?::(\d{1,9}|new))?$/;
 
 export interface DeskOptions {
 	search: Search;
@@ -40,6 +40,8 @@ export interface DeskOptions {
 	classify: Classify;
 	/** The conversation where everything comes together. */
 	mainThread(): Promise<string>;
+	/** Deletes a note about the owner. False when it was gone already. */
+	forget?(note: number): Promise<boolean>;
 	/** Shows a text in a conversation. */
 	notify(threadId: string, text: string): Promise<void>;
 }
@@ -174,6 +176,7 @@ export class Desk {
 		if (!kind || !action || !id) return Promise.resolve(say().desk.unknownButton);
 		if (kind === "item") return this.press(action, Number(id), to, now);
 		if (kind === "topic") return this.#telling(() => this.#answerProposal(action, Number(id), now));
+		if (kind === "note") return this.#forget(Number(id));
 		if (kind === "draft") return this.#telling(() => this.#replies.press(action, Number(id), now));
 		return this.#telling(() => this.#answerHabit(action, Number(id)));
 	}
@@ -181,6 +184,10 @@ export class Desk {
 	/** Sends a message written for the owner, as they see and may have changed it. */
 	sendDraft(id: number, text: string, now = new Date()): Promise<string> {
 		return this.#telling(() => this.#replies.press("send", id, now, text));
+	}
+
+	async #forget(note: number): Promise<string> {
+		return (await this.#o.forget?.(note)) ? say().desk.forgotten : say().desk.answered;
 	}
 
 	async #answerHabit(action: string, id: number): Promise<string> {
@@ -456,7 +463,7 @@ export class Desk {
 	}
 
 	/** Where a request came from. */
-	link(item: Item): Promise<string | undefined> {
+	link(item: Source): Promise<string | undefined> {
 		return this.#cards.link(item);
 	}
 

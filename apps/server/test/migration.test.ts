@@ -142,3 +142,18 @@ test("a database without any channel or profile is moved too", async (t) => {
 	assert.deepEqual(new DeskStore(db).allTopics(), []);
 	assert.equal(await new Store(db).setting("main_thread"), undefined);
 });
+
+test("notes from before keep their words, and can get a longer part", async (t) => {
+	const { db, run, all } = before(t, 2);
+	run("insert into notes (content, aliases) values ('Sở thích: Anh thích trà', 'tea')");
+	run("insert into notes (content, replaced_by, replaced_at) values ('Sở thích: Anh thích sữa', 1, 5)");
+	migrate(db);
+	assert.deepEqual(
+		all("select content, aliases, detail, thread_id, replaced_by from notes order by id").map((n) => Object.values(n)),
+		[
+			["Sở thích: Anh thích trà", "tea", "", null, null],
+			["Sở thích: Anh thích sữa", "", "", null, 1],
+		],
+	);
+	assert.deepEqual(all("select * from heard"), []);
+});

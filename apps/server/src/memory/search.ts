@@ -1,11 +1,11 @@
 import { and, eq, gt, isNotNull, ne, not, notLike, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import type { Db } from "../db.ts";
-import { type Item, itemColumns } from "../desk/desk-store.ts";
+import { type Item, itemColumns, type Source } from "../desk/desk-store.ts";
 import type { ItemKind } from "../desk/triage.ts";
 import { say } from "../i18n/say.ts";
 import { errorKind, log } from "../log.ts";
-import { inbox, isAnswer, items, messages, notes, threads, topics } from "../schema.ts";
+import { heard, inbox, isAnswer, items, messages, notes, threads, topics } from "../schema.ts";
 import { line, words } from "../text.ts";
 import { addDays, at, isDay, local } from "../time.ts";
 import { type CatalogTool, textResult } from "../tools.ts";
@@ -31,7 +31,8 @@ interface Found<T> {
 	rows: T[];
 }
 export type FoundItem = Item & { topic: string | null };
-export type FoundNote = Pick<typeof notes.$inferSelect, "id" | "content" | "created_at" | "replaced_at">;
+export type FoundNote = Pick<typeof notes.$inferSelect, "id" | "content" | "detail" | "created_at" | "replaced_at">;
+export type FoundHeard = typeof heard.$inferSelect;
 export interface FoundChat {
 	question: string;
 	answer: string;
@@ -110,9 +111,19 @@ export class Search {
 
 	/** Notes, also those that are no longer true. */
 	async notes(q: Query): Promise<Found<FoundNote>> {
-		const { id, content, aliases, created_at, replaced_at } = notes;
-		const rows = await this.#db.select({ id, content, aliases, created_at, replaced_at }).from(notes);
-		return ranked(rows, q, (n) => ({ at: n.created_at, main: n.content, extra: n.aliases }));
+		const { id, content, detail, aliases, created_at, replaced_at } = notes;
+		const rows = await this.#db.select({ id, content, detail, aliases, created_at, replaced_at }).from(notes);
+		return ranked(rows, q, (n) => ({ at: n.created_at, main: n.content, extra: `${n.aliases} ${n.detail}` }));
+	}
+
+	/** Lasting facts that people told each other. */
+	async heard(q: Query): Promise<Found<FoundHeard>> {
+		const rows = await this.#db.select().from(heard);
+		return ranked(rows, q, (h) => ({
+			at: h.said_at,
+			main: `${h.content} ${h.said_by} ${h.place_label}`,
+			extra: h.aliases,
+		}));
 	}
 
 	/** What the owner asked the assistant and the answers. A question without an answer yet is the one being worked on. */
@@ -144,7 +155,7 @@ export class Search {
 }
 
 const KINDS: readonly ItemKind[] = ["request", "review", "note"];
-const PLACES = ["requests", "notes", "chats"];
+const PLACES = ["requests", "notes", "heard", "chats"];
 
 const date = (moment: Date) => `${local(moment).day} ${local(moment).time}`;
 
@@ -178,7 +189,7 @@ function section<T>(name: string, found: Found<T>, describe: (row: T) => string)
 }
 
 /** `link`: the address of the message that asked; undefined while its account is closed. */
-export function searchTool(search: Search, link?: (item: Item) => Promise<string | undefined>): CatalogTool {
+export function searchTool(search: Search, link?: (source: Source) => Promise<string | undefined>): CatalogTool {
 	return {
 		name: "search_memory",
 		label: say().tools.searchMemory,
@@ -187,7 +198,8 @@ export function searchTool(search: Search, link?: (item: Item) => Promise<string
 		ownerOnly: true,
 		description:
 			"Searches everything that was recorded: requests = requests and messages from others, waiting and done, who asked for what and how it ended; " +
-			"notes = notes about the owner and their work; chats = what the owner asked you before and what you answered. " +
+			"notes = notes about the owner and their work, from the owner; " +
+			"heard = lasting facts that other people told each other, by whoever said them; chats = what the owner asked you before and what you answered, in every conversation. " +
 			"Use it first when the owner asks about the past. Results are ranked and rare words count more, so do add " +
 			"synonyms and English words. An inbox is only covered since the owner turned on following it.",
 		parameters: {
@@ -230,30 +242,36 @@ export function searchTool(search: Search, link?: (item: Item) => Promise<string
 				to: last === null ? null : at(addDays(last, 1)),
 			};
 			const none = { total: 0, exact: false, rows: [] };
-			const [items, notes, chats] = await Promise.all([
+			const [items, notes, heard, chats] = await Promise.all([
 				wants("requests") ? search.items({ ...q, kind, open, limit: 12 }) : none,
 				wants("notes") ? search.notes({ ...q, limit: 6 }) : none,
+				wants("heard") ? search.heard({ ...q, limit: 6 }) : none,
 				wants("chats") ? search.chats({ ...q, limit: 5 }) : none,
 			]);
-			const links = new Map<number, string>();
+			const links = new Map<Source, string>();
 			if (link)
 				await Promise.all(
-					items.rows.map(async (i) => {
+					[...items.rows, ...heard.rows].map(async (source) => {
 						try {
-							const url = await link(i);
-							if (url) links.set(i.id, url);
+							const url = await link(source);
+							if (url) links.set(source, url);
 						} catch (error) {
 							log("search.no_link", { error: errorKind(error) });
 						}
 					}),
 				);
 			const found = [
-				...section("Requests", items, (i) => describeItem(i, links.get(i.id))),
+				...section("Requests", items, (i) => describeItem(i, links.get(i))),
 				...section(
 					"Notes",
 					notes,
 					(n) =>
-						`N${n.id} | ${date(n.created_at)} | ${n.content}${n.replaced_at ? ` | NO LONGER TRUE since ${date(n.replaced_at)}` : ""}`,
+						`N${n.id} | ${date(n.created_at)} | ${n.content}${n.detail && ` | more: ${line(n.detail, 300)}`}${n.replaced_at ? ` | NO LONGER TRUE since ${date(n.replaced_at)}` : ""}`,
+				),
+				...section("Said by others, not by the owner", heard, (h) =>
+					[`H${h.id}`, date(h.said_at), `${h.said_by}, ${h.place_label}`, h.content, links.get(h) ?? ""]
+						.filter(Boolean)
+						.join(" | "),
 				),
 				...section(
 					"Earlier chats",

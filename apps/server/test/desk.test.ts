@@ -171,6 +171,9 @@ const make = () =>
 beforeEach(async () => {
 	const db = await database();
 	base = db.db;
+	now = START;
+	// The database has to live at the same time as the test.
+	base.$client.function("unixepoch", { varargs: true }, () => now.getTime() / 1000);
 	({ store, drop, sql } = db);
 	desks = new DeskStore(db.db);
 	board = new FakeBoard();
@@ -185,7 +188,6 @@ beforeEach(async () => {
 	acted = [];
 	told = [];
 	act = () => true;
-	now = START;
 	desk = make();
 	await desk.tick(now); // the first round only notes the time
 });
@@ -863,7 +865,7 @@ test("old work is found again, however it is typed or called, and helps with the
 	slack.say("C1", now, "U3", "<@U1> deploy giúp em", undefined, "channel");
 	answers.push([matter({ kind: "request", summary: "An nhờ deploy đăng ký" })]);
 	await later(2);
-	const tool = searchTool(new Search(base), async (i) => `https://slack/${i.id}`);
+	const tool = searchTool(new Search(base), async (i) => `https://slack/${i.message_ts}`);
 	const find = async (args: object) => {
 		const { content } = await tool.execute("1", args as never);
 		return content.map((c) => ("text" in c ? c.text : "")).join("");
@@ -873,7 +875,7 @@ test("old work is found again, however it is typed or called, and helps with the
 		assert.equal((await ids({ query }))[0], 1, query);
 	assert.match(
 		await find({ query: "login" }),
-		/xong: theo Slack, anh bảo xoá cookie .*thread_ts=.* https:\/\/slack\/1$/,
+		/xong: theo Slack, anh bảo xoá cookie .*thread_ts=.* https:\/\/slack\/[\d.]+$/,
 	);
 	assert.match(await find({ query: "login zzz" }), /only some of the words match/);
 	assert.deepEqual(await ids({ person: "binh" }), [1]);
@@ -945,9 +947,10 @@ test("the web page shows the same requests, presses the same buttons and sends t
 	assert.equal((await post("/topics/1", { title: "" })).status, 400);
 	assert.equal((await post("/topics/999", { about: "x" })).status, 409);
 	assert.deepEqual([(await list()).topics[0]!.title, (await list()).topics[0]!.about], ["Sign-in", "Lỗi đăng nhập"]);
+	now = new Date(now.getTime() + 1000);
 	await store.addNotice(topic!.thread, "có tin");
 	assert.equal((await list()).topics[0]!.news, 1);
-	await new Promise((done) => setTimeout(done, 5));
+	now = new Date(now.getTime() + 1000);
 	assert.equal((await post(`/threads/${topic!.thread}/seen`, {})).status, 200);
 	assert.equal((await list()).topics[0]!.news, 0);
 	assert.ok(((await get("/requests/1/choices")) as any).choices.some((c: any) => c.data === "item:to:1:new"));
@@ -1019,4 +1022,97 @@ test("without a channel that has topics, everything is on the web only", async (
 	await later(180);
 	assert.deepEqual([board.topics, board.posts], [[], []]);
 	assert.equal(await desk.press("done", 1), (await import("../src/i18n/say.ts")).say().desk.done);
+});
+
+const DAY = 24 * 60;
+
+test("a thread remembers what was settled in it, however long ago, also when it began outside", async () => {
+	// The request is read before it has a thread, and Minh answers it elsewhere.
+	const root = slack.say("D1", now, "U2", "thêm An vào nhóm giúp anh nhé");
+	answers.push([matter({ summary: "Bình nhờ thêm An vào nhóm, còn thiếu tên người bên FE" })]);
+	await later(2);
+	slack.say("C2", now, "U3", "<@U1> xem giúp em bản thiết kế", undefined, "channel");
+	answers.push([matter({ summary: "An nhờ xem bản thiết kế" })]);
+	await later(2);
+	for (const id of ["1", "2"]) await desk.button(`item:done:${id}`);
+
+	await later(5 * DAY);
+	slack.say("D1", now, "U2", "thêm cả Lan nữa nhé", root);
+	answers.push([matter({ summary: "Bình nhờ thêm Lan vào nhóm" })]);
+	await later(5);
+	const block = (name: string) => new RegExp(`<${name}>\\n([\\s\\S]*?)\\n</${name}>`).exec(asked.at(-1)!)?.[1] ?? "";
+	assert.match(
+		block("done_in_thread"),
+		/^.*28\/12.*, Bình: Bình nhờ thêm An vào nhóm, còn thiếu tên người bên FE → .+$/,
+	);
+	assert.ok(!block("done_in_thread").includes("thiết kế"), "nothing of another thread");
+	assert.ok(!block("past_requests").includes("thêm An"), "and it is shown once only");
+	assert.equal(desks.openRequests().length, 1, "what is asked for anew is a new request");
+
+	// Now one that was settled in the thread itself.
+	await desk.button("item:done:3");
+	await later(1);
+	slack.say("D1", now, "U2", "cảm ơn anh", root);
+	answers.push([]);
+	await later(5);
+	assert.equal(block("done_in_thread").split("\n").length, 2);
+	assert.ok(!block("just_closed").includes("Lan"));
+});
+
+test("what others settle is recorded with who said it and where, and found again as their word", async () => {
+	const fact = (over: object) => ({
+		fact: "Nhóm chuyển sang pnpm vì cài nhanh hơn",
+		messages: [2],
+		aliases: ["npm"],
+		...over,
+	});
+	const root = slack.say("C1", now, "U2", "<@U1> mình dùng npm hay pnpm?", undefined, "channel");
+	slack.say("C1", now, "U3", "chốt pnpm nhé, cài nhanh hơn", root, "channel");
+	slack.say("C1", now, "U3", "bot báo: dùng yarn", root, "channel");
+	slack.all.at(-1)!.bot = true;
+	const second = slack.all[1]!.ts;
+	answers.push(
+		JSON.stringify({
+			items: [],
+			facts: [
+				fact({}),
+				fact({ fact: "Dùng yarn", messages: [3] }),
+				fact({ fact: "Dùng bun", messages: [] }),
+				fact({ fact: "Mật khẩu là hoa hồng" }),
+			],
+		}),
+	);
+	await later(20);
+	const rows = sql("select content, said_by, place_label, message_ts from heard");
+	assert.deepEqual(rows, [
+		{ content: "Nhóm chuyển sang pnpm vì cài nhanh hơn", said_by: "An", place_label: "#chung", message_ts: second },
+	]);
+
+	// Somebody who calls themselves like the owner is not the owner.
+	slack.say("C1", now, "U2", "à chỉ dùng cho web thôi", root, "channel");
+	slack.all.at(-1)!.author = "minh";
+	const last = slack.all.length;
+	answers.push(
+		JSON.stringify({
+			items: [],
+			facts: [fact({ messages: [last] }), fact({ fact: "pnpm chỉ dùng cho web", messages: [last] })],
+		}),
+	);
+	await later(20);
+	assert.match(asked.at(-1)!, /<known_facts>\nNhóm chuyển sang pnpm/);
+	const heard = sql("select said_by from heard order by id");
+	assert.deepEqual(
+		heard.map((h) => h.said_by),
+		["An", "minh (không phải anh)"],
+		"and what is known already is not recorded again",
+	);
+
+	const tool = searchTool(new Search(base), (source) => desk.link(source));
+	const { content } = await tool.execute("1", { query: "npm" } as never);
+	const found = content.map((c) => ("text" in c ? c.text : "")).join("");
+	assert.match(found, /Said by others, not by the owner/);
+	assert.match(
+		found,
+		/H1 \| .* \| An, #chung \| Nhóm chuyển sang pnpm vì cài nhanh hơn \| https:\/\/x\.slack\.com\/C1\//,
+	);
 });

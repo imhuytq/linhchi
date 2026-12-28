@@ -39,8 +39,12 @@ export type ToolSource = () => readonly CatalogTool[];
 /** A call that is not allowed. The message is shown to the model. */
 export class Refusal extends Error {}
 
-/** Set while a tool runs: lets a service ask the owner something in the middle of a call. */
-export const callContext = new AsyncLocalStorage<{ confirm(tool: string, question: string): Promise<boolean> }>();
+/** Set while a tool runs. `confirm`: lets a service ask the owner something in the middle of a call. */
+export const callContext = new AsyncLocalStorage<{
+	/** The conversation that the work belongs to. */
+	thread: string;
+	confirm(tool: string, question: string): Promise<boolean>;
+}>();
 
 export const textResult = (text: string, isError = false): AgentToolResult => ({
 	content: [{ type: "text", text }],

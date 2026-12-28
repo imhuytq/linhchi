@@ -1,4 +1,5 @@
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useDeferredValue, useState } from "react";
+import { Link } from "react-router";
 import { toast } from "sonner";
 import { Field, RemoveButton, Section, useSave } from "@/components/form";
 import { Page, Problem, Quiet } from "@/components/page";
@@ -7,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOptGroup, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { say } from "@/i18n/say";
-import { type MemoryInfo, useMemory, usePress } from "@/lib/data";
+import { type MemoryInfo, useHeard, useMemory, usePress } from "@/lib/data";
 import { when } from "@/lib/text";
 
 type Note = MemoryInfo["notes"][number];
@@ -25,11 +26,13 @@ function NoteForm({ note, memory, onClose }: { note?: Note; memory: MemoryInfo; 
 	const old = note && split(note.content);
 	const [label, setLabel] = useState(old?.label ?? memory.labels.personal[0]!);
 	const [text, setText] = useState(old?.text ?? "");
+	const [detail, setDetail] = useState(note?.detail ?? "");
 	const content = `${label}: ${text.replace(/\s+/g, " ").trim()}`;
 	const left = memory.maxLength - content.length;
+	const detailLeft = memory.maxDetail - detail.trim().length;
 	const submit = (event: FormEvent) => {
 		event.preventDefault();
-		save("/notes", { content, ...(note ? { replaces: note.id } : {}) }, onClose, words.noted);
+		save("/notes", { content, detail, ...(note ? { replaces: note.id } : {}) }, onClose, words.noted);
 	};
 	return (
 		<form onSubmit={submit} className="flex flex-col gap-3 rounded-xl border bg-card p-4">
@@ -55,8 +58,13 @@ function NoteForm({ note, memory, onClose }: { note?: Note; memory: MemoryInfo; 
 			<Field label={words.text} hint={left < 0 ? words.tooLong(-left) : words.hint}>
 				{(id) => <Textarea id={id} value={text} aria-invalid={left < 0} onChange={(e) => setText(e.target.value)} />}
 			</Field>
+			<Field label={words.detail} hint={detailLeft < 0 ? words.tooLong(-detailLeft) : words.detailHint}>
+				{(id) => (
+					<Textarea id={id} value={detail} aria-invalid={detailLeft < 0} onChange={(e) => setDetail(e.target.value)} />
+				)}
+			</Field>
 			<div className="flex gap-2">
-				<Button type="submit" disabled={busy || !text.trim() || left < 0}>
+				<Button type="submit" disabled={busy || !text.trim() || left < 0 || detailLeft < 0}>
 					{say().save}
 				</Button>
 				<Button type="button" variant="ghost" onClick={onClose}>
@@ -118,6 +126,79 @@ function Proposal({ habit }: { habit: Habit }) {
 	);
 }
 
+function NoteText({ note }: { note: Note }) {
+	const words = say().memory;
+	const { text } = split(note.content);
+	if (!note.detail && !note.thread) return <p className="outside min-w-48 flex-1">{text}</p>;
+	return (
+		<details className="min-w-48 flex-1">
+			<summary className="outside cursor-pointer">{text}</summary>
+			<div className="flex flex-col gap-1 py-2 ps-4 text-muted-foreground">
+				{note.detail && <p className="outside whitespace-pre-wrap">{note.detail}</p>}
+				{note.thread && (
+					<Link to={`/chat/${note.thread}`} className="self-start text-xs underline underline-offset-3">
+						{words.learnedIn}
+					</Link>
+				)}
+			</div>
+		</details>
+	);
+}
+
+function HeardFacts() {
+	const words = say().memory;
+	const { save, busy } = useSave();
+	const [find, setFind] = useState("");
+	const asked = useDeferredValue(find.trim());
+	const { data, isError, refetch } = useHeard(asked);
+	return (
+		<Section title={words.heard}>
+			<p className="outside text-xs text-muted-foreground">{words.heardNote}</p>
+			{isError && <Problem retry={refetch} />}
+			{data && (data.total > 0 || find) && (
+				<Input
+					type="search"
+					value={find}
+					maxLength={300}
+					aria-label={words.findHeard}
+					placeholder={words.findHeard}
+					onChange={(e) => setFind(e.target.value)}
+				/>
+			)}
+			{data?.total === 0 && <Quiet>{find ? words.notFound : words.noHeard}</Quiet>}
+			{data && data.heard.length > 0 && (
+				<ul className="divide-y border-y">
+					{data.heard.map((h) => (
+						<li key={h.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 py-2">
+							<div className="min-w-48 flex-1">
+								<p className="outside">{h.content}</p>
+								<p className="outside text-xs text-muted-foreground">
+									{h.by} · {h.place} · {when(h.at)}
+									{h.link && (
+										<>
+											{" · "}
+											<a href={h.link} target="_blank" rel="noreferrer" className="underline underline-offset-3">
+												{words.source}
+											</a>
+										</>
+									)}
+								</p>
+							</div>
+							<RemoveButton
+								disabled={busy}
+								onRemove={() => save(`/heard/${h.id}/remove`, {}, undefined, words.forgotten)}
+							/>
+						</li>
+					))}
+				</ul>
+			)}
+			{data && data.total > data.heard.length && (
+				<p className="text-xs text-muted-foreground">{words.latest(data.heard.length, data.total)}</p>
+			)}
+		</Section>
+	);
+}
+
 export function MemoryPage() {
 	const words = say().memory;
 	const { data, isError, refetch } = useMemory();
@@ -161,7 +242,7 @@ export function MemoryPage() {
 											</li>
 										) : (
 											<li key={n.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 py-2">
-												<p className="outside min-w-48 flex-1">{split(n.content).text}</p>
+												<NoteText note={n} />
 												<span className="text-xs text-muted-foreground">{when(n.at)}</span>
 												<Button size="sm" variant="ghost" onClick={() => setEditing(`note ${n.id}`)}>
 													{say().edit}
@@ -219,6 +300,7 @@ export function MemoryPage() {
 					)}
 				</Section>
 			)}
+			{data && <HeardFacts />}
 		</Page>
 	);
 }

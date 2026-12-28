@@ -1,6 +1,7 @@
 import type {
 	AccountInfo,
 	CostInfo,
+	HeardList,
 	MemoryInfo,
 	PluginInfo,
 	ProfileInfo,
@@ -14,10 +15,12 @@ import type { AccountRow, AccountStore, ToolChoice } from "../accounts/account-s
 import { type Accounts, NotPossible, needsSignIn } from "../accounts/accounts.ts";
 import { follow } from "../accounts/following.ts";
 import type { Scripts } from "../box/scripts.ts";
-import type { DeskStore } from "../desk/desk-store.ts";
+import type { DeskStore, Source } from "../desk/desk-store.ts";
 import { SKIPPED, skip } from "../desk/intake.ts";
 import { say } from "../i18n/say.ts";
-import { classify, MAX_LEN, type Memory } from "../memory/memory.ts";
+import { checkDetail, classify, MAX_DETAIL, MAX_LEN } from "../memory/guard.ts";
+import type { Memory } from "../memory/memory.ts";
+import type { Search } from "../memory/search.ts";
 import { inWords, type Plugin } from "../plugin.ts";
 import { changeProfile, me, saveProfile } from "../profile.ts";
 import { isPast, planFrom, runsPerDay, type Schedule, type Schedules } from "../schedules/schedules.ts";
@@ -31,6 +34,9 @@ export interface Managed {
 	store: Store;
 	schedules: Schedules;
 	memory: Memory;
+	search: Pick<Search, "heard">;
+	/** The address of a message; undefined while its account is closed. */
+	link(source: Source): Promise<string | undefined>;
 	habits: DeskStore;
 	scripts: Scripts;
 	skills: Skills;
@@ -97,26 +103,53 @@ export function manageApi(m: Managed): Hono {
 	api.get("/memory", async (c) => {
 		const [notes, habits] = await Promise.all([m.memory.notes(), m.habits.habits()]);
 		return c.json({
-			notes: notes.map((n) => ({ id: n.id, content: n.content, at: n.created_at.toISOString() })),
+			notes: notes.map((n) => ({
+				id: n.id,
+				content: n.content,
+				detail: n.detail,
+				thread: n.thread_id,
+				at: n.created_at.toISOString(),
+			})),
 			labels: say().memory.labels,
 			maxLength: MAX_LEN,
+			maxDetail: MAX_DETAIL,
 			habits: habits
 				.filter((h) => h.state !== "off")
 				.map((h) => ({ id: h.id, subject: h.subject, rule: h.rule, proposed: h.state === "proposed" })),
 		} satisfies MemoryInfo);
 	});
-	/** Adds a note. With `replaces` that one becomes history. */
+	/** The latest facts that others said, or the best matches for `q`. */
+	api.get("/heard", async (c) => {
+		const text = line(c.req.query("q"), 300);
+		const { total, rows } = await m.search.heard({ text, limit: 50 });
+		const heard = rows.map(async (h) => ({
+			id: h.id,
+			content: h.content,
+			by: h.said_by,
+			place: h.place_label,
+			at: h.said_at.toISOString(),
+			link: (await m.link(h).catch(() => undefined)) ?? null,
+		}));
+		return c.json({ total, heard: await Promise.all(heard) } satisfies HeardList);
+	});
+	api.post("/heard/:id/remove", async (c) => done(c, await m.memory.forgetHeard(id(c))));
+	/** Adds a note. With `replaces` that one becomes history. `detail`: left out, it stays as it was. */
 	api.post("/notes", async (c) => {
-		const { content, replaces } = await body(c);
-		if (typeof content !== "string" || (replaces !== undefined && !Number.isSafeInteger(replaces)))
+		const { content, detail, replaces } = await body(c);
+		if (
+			typeof content !== "string" ||
+			(detail !== undefined && typeof detail !== "string") ||
+			(replaces !== undefined && !Number.isSafeInteger(replaces))
+		)
 			return c.json({ error: "body" }, 400);
-		let checked: string;
+		const checked: { content: string; detail?: string } = { content };
 		try {
-			checked = classify(content).content;
+			checked.content = classify(content).content;
+			if (detail !== undefined) checked.detail = checkDetail(detail);
 		} catch (error) {
 			return refuse(c, `${(error as Error).message}.`);
 		}
-		return done(c, await m.memory.add(checked, undefined, replaces as number | undefined));
+		return done(c, await m.memory.add({ ...checked, replaces: replaces as number | undefined }));
 	});
 	api.post("/notes/:id/remove", async (c) => done(c, await m.memory.forget(id(c))));
 

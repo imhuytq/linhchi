@@ -6,7 +6,7 @@ import { outcomeOf } from "../memory/search.ts";
 import { type Board, type BoardCard, HomeGone, type Inbox } from "../plugin.ts";
 import { pullsOf, refUrl } from "../refs.ts";
 import { when } from "../time.ts";
-import { type DeskStore, type Item, MAIN, type Topic } from "./desk-store.ts";
+import { type DeskStore, type Item, MAIN, type Source, type Topic } from "./desk-store.ts";
 import { reviewAgain } from "./replies.ts";
 import { isWorkTime } from "./worktime.ts";
 
@@ -53,8 +53,8 @@ export class Cards {
 		this.#desk = options.desk;
 	}
 
-	/** The address of the message that asked; undefined while its account is closed. */
-	async link(item: Item): Promise<string | undefined> {
+	/** The address of the message; undefined while its account is closed. */
+	async link(item: Source): Promise<string | undefined> {
 		return this.#o.inbox(item.account)?.link(item.channel, item.message_ts, item.thread_ts);
 	}
 

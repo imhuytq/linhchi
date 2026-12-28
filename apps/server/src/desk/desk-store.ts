@@ -24,6 +24,7 @@ import {
 	corrections,
 	drafts,
 	habits,
+	heard,
 	items,
 	messages,
 	NOW,
@@ -50,6 +51,9 @@ const { checked_at: _checked, closed_at: _closed, ...ITEM } = getTableColumns(it
 /** The columns of a request, without what only the reminders need. */
 export const itemColumns = ITEM;
 export type Item = Omit<typeof items.$inferSelect, "checked_at" | "closed_at">;
+/** Where something was written. */
+export type Source = Pick<Item, "account" | "channel" | "message_ts" | "thread_ts">;
+export type NewHeard = Omit<typeof heard.$inferSelect, "id">;
 export type NewItem = Omit<
 	Item,
 	"id" | "state" | "outcome" | "card_home" | "card_ref" | "reminders" | "waits_on" | "detail"
@@ -452,6 +456,19 @@ export class DeskStore {
 			.all();
 	}
 
+	/**
+	 * The latest requests of a thread that are over, however long ago. The first message of a thread is often read before
+	 * there is one, so a request that began with it counts too.
+	 */
+	closedIn({ key, account, channel, thread_ts }: Place, limit = 10): Item[] {
+		if (!thread_ts) return [];
+		const began = and(eq(items.account, account), eq(items.channel, channel), eq(items.message_ts, thread_ts));
+		return this.#items(not(isOpen), isRequest, or(eq(items.place_key, key), began))
+			.orderBy(desc(items.closed_at), desc(items.id))
+			.limit(limit)
+			.all();
+	}
+
 	unshown(): Item[] {
 		return this.#items(isOpen, isNull(items.card_ref)).orderBy(items.id).all();
 	}
@@ -573,6 +590,31 @@ export class DeskStore {
 
 	markChecked(id: number): void {
 		this.#db.update(items).set({ checked_at: NOW }).where(eq(items.id, id)).run();
+	}
+
+	// What others said
+
+	/** False when it is known from there already. */
+	addHeard(fact: NewHeard): boolean {
+		const content = nul(fact.content);
+		if (this.heardIn(fact.place_key, 200).some((known) => known.toLowerCase() === content.toLowerCase())) return false;
+		this.#db
+			.insert(heard)
+			.values({ ...fact, content, aliases: nul(fact.aliases) })
+			.run();
+		return true;
+	}
+
+	/** The latest facts from one place, oldest first. */
+	heardIn(placeKey: string, limit = 10): string[] {
+		const rows = this.#db
+			.select({ content: heard.content })
+			.from(heard)
+			.where(eq(heard.place_key, placeKey))
+			.orderBy(desc(heard.id))
+			.limit(limit)
+			.all();
+		return rows.map((r) => r.content).reverse();
 	}
 
 	// Reviews by bots

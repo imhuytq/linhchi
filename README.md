@@ -42,6 +42,7 @@ On the page **Connections**, choose a service and fill in its form, which says w
 
 - **A service that is not listed:** add its MCP server, or write a plugin: [docs/plugins.md](docs/plugins.md).
 - **How it should do a certain task:** add a skill, a folder with a `SKILL.md`: [docs/skills.md](docs/skills.md).
+- **Memory:** it notes what will still help later, shows “I will remember: …” with a button to forget it, and uses it in every conversation. Lasting facts from what others write to each other are kept apart, with who said them and a link. Both are on the web under Memory.
 - **Another interface:** it speaks AG-UI, so ready-made chat interfaces work with it: [docs/ui.md](docs/ui.md).
 - **Settings** on the web: language, names, time zone and hours. “What it should always know about you” is the place for whatever is special about you, such as which account is for work. `npm run setup` asks again, and `npm run setup -- profile.json` takes the answers from a file. After a change of language, channels, notes and schedules that exist keep their old words.
 

@@ -293,6 +293,7 @@ test("a question in the middle of a call reaches the conversation that made the 
 	const ask = (thread: string, yes: boolean, ms: number) =>
 		callContext.run(
 			{
+				thread,
 				confirm: async (tool, question) => {
 					asked.push(`${thread}|${tool}|${question.split("\n")[1]}`);
 					await new Promise((r) => setTimeout(r, ms));

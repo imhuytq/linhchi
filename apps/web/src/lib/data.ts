@@ -5,6 +5,7 @@ import type {
 	CostInfo,
 	DeskButton,
 	DeskInfo,
+	HeardList,
 	MemoryInfo,
 	MessageList,
 	PluginInfo,
@@ -109,6 +110,14 @@ const useManaged = <T>(name: string, path: string, everyMs?: number) =>
 	});
 export const useSchedules = () => useManaged<{ schedules: ScheduleInfo[] }>("schedules", "/schedules", 15_000);
 export const useMemory = () => useManaged<MemoryInfo>("memory", "/memory");
+/** What others said; `find` narrows it down. */
+export const useHeard = (find: string) =>
+	useQuery({
+		queryKey: [MANAGED, "heard", find],
+		queryFn: () => get<HeardList>(`/heard?q=${encodeURIComponent(find)}`),
+		staleTime: 0,
+		placeholderData: keepPreviousData,
+	});
 export const useScripts = () => useManaged<{ scripts: ScriptInfo[] }>("scripts", "/scripts");
 export const useSkills = () => useManaged<SkillsInfo>("skills", "/skills");
 export const useScript = (name: string) => useManaged<{ code: string }>(`script ${name}`, `/scripts/${name}`);
