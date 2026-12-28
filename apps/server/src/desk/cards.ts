@@ -105,6 +105,7 @@ export class Cards {
 		const status = [
 			...reviews.map((r) => `\n${words.reviewing(r.ref.split("#")[1]!)}`),
 			...(item.waits_on === "them" ? [`\n${words.waitsOn(item.asked_by)}`] : []),
+			...(item.promised && item.waits_on === "owner" ? [`\n${words.promised}`] : []),
 			...(unsure ? [`\n${words.whichTopic}`] : []),
 		];
 		const next = await this.#nextSteps(

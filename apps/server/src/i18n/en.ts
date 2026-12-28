@@ -227,6 +227,7 @@ export const en = {
 		whichTopic: "Which channel does this belong to?",
 		reviewing: (number: string) => `🤖 Waiting for bots to review PR #${number}`,
 		waitsOn: (person: string) => `⏳ Waiting for ${person}`,
+		promised: "🤝 You answered, and said you would still do this",
 		askBack: "❓ Ask back",
 		answer: (text: string) => `✅ Done, answer “${text}”`,
 		doneButton: "✅ Done",

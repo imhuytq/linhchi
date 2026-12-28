@@ -40,6 +40,7 @@ async function request(desk: DeskStore, cards: Cards, item: Item): Promise<Reque
 		place: item.place_label,
 		at: item.created_at.toISOString(),
 		waitsOn: item.waits_on,
+		promised: item.promised,
 		basis: item.basis,
 		unclear: item.unclear,
 		ask: item.ask,

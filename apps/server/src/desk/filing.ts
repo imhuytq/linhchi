@@ -4,7 +4,7 @@ import { pullsOf, refsIn } from "../refs.ts";
 import type { DeskStore, Item, Place, Topic } from "./desk-store.ts";
 import { at, byOthers, type Line } from "./reader.ts";
 import type { Matter } from "./triage.ts";
-import { firstReminder } from "./worktime.ts";
+import { firstReminder, nextReminder } from "./worktime.ts";
 
 /** Turns the model's labels into requests and notes, each in its channel or in the main conversation. */
 export function file(
@@ -31,6 +31,7 @@ export function file(
 	const mentioned = new Map<number, string>();
 	let added = 0;
 	const others = lines.some((l) => l.isNew && byOthers(l));
+	const answered = lines.some((l) => l.isNew && l.message.mine);
 
 	/** News of a request that is open already. */
 	const update = (known: Item, m: Matter, refs: string[]) => {
@@ -38,6 +39,7 @@ export function file(
 		if (item && known.waits_on === "them" && m.waiting && others)
 			item = desk.handBack(known.id, firstReminder(known.kind, known.urgent, now));
 		else if (item && m.waitsOnThem) item = desk.waitOnThem(known.id);
+		else if (item && m.promised && answered) item = desk.promise(known.id, nextReminder(false, 0, now));
 		// A pull request that came later may show where the request belongs. What is in a channel already stays there.
 		const topicId = desk.topicOfRefs(refs);
 		if (item && topicId && topicId !== known.topic_id && !desk.isInChannel(known.topic_id))
@@ -95,6 +97,7 @@ export function file(
 			desk.bind(refs, place.key, topicId);
 		} else if (!m.waiting && candidates.length < 2) continue; // of no interest where everything comes together
 		const kind = m.waiting ? m.kind : "note";
+		const promised = m.promised && answered && kind !== "note";
 		const item = desk.addItem({
 			topic_id: topicId ?? null,
 			kind,
@@ -115,7 +118,7 @@ export function file(
 			refs,
 			candidates: topicId ? [] : candidates,
 			urgent: m.urgent && m.waiting,
-			remind_at: firstReminder(kind, m.urgent, now),
+			remind_at: promised ? nextReminder(false, 0, now) : firstReminder(kind, m.urgent, now),
 			created_at: at(source.message.ts),
 			basis: m.basis,
 			unclear: m.waiting && m.unclear && refs.length === 0,
@@ -123,7 +126,7 @@ export function file(
 			aliases: m.aliases,
 			related: m.waiting && past.some((i) => i.id === m.like) ? m.like! : null,
 		});
-		if (kind !== "note") open.push(item);
+		if (kind !== "note") open.push(promised ? (desk.promise(item.id, item.remind_at) ?? item) : item);
 		added++;
 	}
 	for (const [id, about] of mentioned) desk.mention(id, about);
@@ -145,6 +148,7 @@ export const unread = (place: string): Matter => ({
 	summary: say().filing.unread(place),
 	ask: "",
 	waitsOnThem: false,
+	promised: false,
 	messages: [],
 	object: [],
 	basis: "",

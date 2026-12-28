@@ -93,6 +93,8 @@ export interface RequestInfo {
 	place: string;
 	at: string;
 	waitsOn: "owner" | "them";
+	/** The owner answered, and said they would still do it. */
+	promised: boolean;
 	/** Why the assistant thinks this is what was meant. */
 	basis: string;
 	unclear: boolean;

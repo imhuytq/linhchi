@@ -56,7 +56,7 @@ export type Source = Pick<Item, "account" | "channel" | "message_ts" | "thread_t
 export type NewHeard = Omit<typeof heard.$inferSelect, "id">;
 export type NewItem = Omit<
 	Item,
-	"id" | "state" | "outcome" | "card_home" | "card_ref" | "reminders" | "waits_on" | "detail"
+	"id" | "state" | "outcome" | "card_home" | "card_ref" | "reminders" | "waits_on" | "promised" | "detail"
 >;
 
 /** The timestamp just before `ts`. */
@@ -531,10 +531,16 @@ export class DeskStore {
 		return this.#change(id, { waits_on: "them", remind_at: null });
 	}
 
+	/** The owner answered and will still do it. It stays, as what they mean to do and not as a question left open. */
+	promise(id: number, remindAt: Date | null): Item | undefined {
+		return this.#change(id, { promised: true, waits_on: "owner", remind_at: remindAt, reminders: 0 });
+	}
+
 	/** They did it. Gets a new card, so that the owner hears of it. */
 	handBack(id: number, remindAt: Date | null): Item | undefined {
 		return this.#change(id, {
 			waits_on: "owner",
+			promised: false,
 			remind_at: remindAt,
 			reminders: 0,
 			card_home: null,

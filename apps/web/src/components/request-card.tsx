@@ -68,7 +68,7 @@ export function RequestCard({
 		press.mutate(data, { onSuccess: tell, onError: failed, onSettled: () => setMoving(false) });
 	const waiting = [
 		...r.reviewing.map((ref) => words.reviewing(ref.split("#")[1]!)),
-		...(r.waitsOn === "them" ? [words.waitsOn(r.from)] : []),
+		...(r.waitsOn === "them" ? [words.waitsOn(r.from)] : r.promised ? [words.promised] : []),
 	];
 	const buttons = moving ? (choices.data ?? []) : r.buttons;
 	return (

@@ -48,6 +48,15 @@ const MAX_CALLS = 3;
 export const byOthers = (l: Line) => !l.message.mine && !l.message.bot;
 export const at = (ts: string) => new Date(Number(ts) * 1000);
 
+/** Where a request was made, seen from the place that is read now: an answer is often written next to its thread. */
+const whereOf = (item: Item, place: Place) => {
+	if (item.account !== place.account || item.channel !== place.channel) return item.place_label;
+	// A thread may have begun with it.
+	if (place.thread_ts && [item.thread_ts, item.message_ts].includes(place.thread_ts)) return "in this thread";
+	if (item.thread_ts) return `in ${place.thread_ts ? "another" : "a"} thread of this chat`;
+	return place.thread_ts ? "in this chat, outside this thread" : "in this chat";
+};
+
 /** Reads a conversation the way the owner would: what was said, what it points to, and more of both when that is not enough. */
 export class Reader {
 	readonly #inbox: Inbox;
@@ -165,8 +174,8 @@ export class Reader {
 			requests: known.open.slice(-40).map((i) => ({
 				id: i.id,
 				text:
-					`[${i.kind}]${i.waits_on === "them" ? "[waiting for them]" : ""} ` +
-					`${i.asked_by}, ${i.place_label}: ${i.summary} ${i.refs.join(" ")}`,
+					`[${i.kind}]${i.waits_on === "them" ? "[waiting for them]" : i.promised ? "[promised by the owner]" : ""} ` +
+					`${i.asked_by}, ${when(i.created_at)}, ${whereOf(i, place)}: ${i.summary} ${i.refs.join(" ")}`,
 			})),
 			settled: known.settled.map((i) => `${i.summary} (${i.outcome})`),
 			done: known.done.map((i) => `${when(i.created_at)}, ${i.asked_by}: ${i.summary} → ${i.outcome}`),

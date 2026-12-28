@@ -95,6 +95,7 @@ export const en = ({ assistant }: Names) => ({
 		dontSend: "Do not send",
 		reviewing: (number: string) => `Waiting for bots to review PR #${number}`,
 		waitsOn: (person: string) => `Waiting for ${person}`,
+		promised: "You answered, and said you would still do this",
 		urgent: "Urgent",
 		unclear: (person: string) => `It is not clear what ${person} means.`,
 		basis: (basis: string) => `I think so because: ${basis}`,

@@ -25,6 +25,8 @@ export interface Matter {
 	ask: string;
 	/** They must do something first, for example fix what a review found. */
 	waitsOnThem: boolean;
+	/** The owner answered, and said they would still do it. */
+	promised: boolean;
 	/** The messages that say so, counted from 1. */
 	messages: number[];
 	/** The messages that hold what is meant by "this". */
@@ -110,6 +112,8 @@ Sort only the messages after the line "--- NEW MESSAGES ---"; those above it are
 "kind": ${reviews ? '"review" (someone asks the owner to look at or approve a pull request), ' : ""}"request" (anything ${reviews ? "else " : ""}that waits for the owner), "note" (information only).
 "waiting": true only when someone waits for the owner personally to answer, do or decide something, and it is still open at the end of the messages. What is asked of someone else, or what the owner asks of someone else, is false. When the owner gave a clear answer, said it is done, or reacted with an emoji such as ✅ 👍, it is done. When the owner said "later" or reacted with 👀, it is not done.
 "request": the id in <open_requests> when this item is about that very request, also when it is brought up somewhere else. Then "settled" is true when nothing more is needed from the owner, also when something else took its place, such as a newer version instead of the one that waited for approval. "result" says how it ended and what the owner answered or decided, 1 sentence.
+The owner often answers outside the thread where they were asked, in the chat itself or in another thread, and in few words such as "done", "ok" or "approved". That is no small talk: it answers a request in <open_requests>. Find which one by who the owner speaks to, where and when it was asked, and what the words fit; usually it is the last one that person asked in this chat before the answer. When two fit equally well, name none.
+"promised": true when the owner answered, but said that they themselves will still do or look at something. It is not settled then and "waiting" is true. "summary" says what the owner promised, "ask" asks them whether that is done.
 "waits_on_them": true when it is not done but the other person has to act first, for example after the owner told them what to fix. When a request is marked "[waiting for them]" and they say that they fixed or did it, "waiting" is true and "waits_on_them" is false.
 "urgent": true only when something is broken, someone is stuck right now, or it is due within the hour.
 "messages": the numbers of the messages about this matter, the most important one first.
@@ -128,7 +132,7 @@ Requests are often vague, such as "please check this for me". Find out what "thi
 If you need to see more to understand it and are allowed to, return {"look":{"older":true,"images":[4]}} instead of "items": "older" to read older messages, "images" for the numbers of messages with pictures. Only when really needed.
 
 Return ONLY one JSON, with empty arrays when there is nothing:
-{"items":[{"fit":"old|new|quick|unsure|skip","kind":"${reviews ? "review|" : ""}request|note","waiting":false,"urgent":false,"topic":"T3 if old","candidates":["T1","T2"],"request":"R5 if any","settled":false,"title":"short name of the matter, at most 50 characters","about":"for new and for ideas: what belongs to this matter, 1 sentence","summary":"what the messages say, 1 sentence, with names of people","ask":"a short question for the owner if waiting","waits_on_them":false,"messages":[4],"object":[3],"basis":"","clear":true,"reply":"","result":"","aliases":["",""],"like":"R3 if any"}],"facts":[{"fact":"1 sentence","messages":[4],"aliases":["",""]}]}`;
+{"items":[{"fit":"old|new|quick|unsure|skip","kind":"${reviews ? "review|" : ""}request|note","waiting":false,"urgent":false,"topic":"T3 if old","candidates":["T1","T2"],"request":"R5 if any","settled":false,"title":"short name of the matter, at most 50 characters","about":"for new and for ideas: what belongs to this matter, 1 sentence","summary":"what the messages say, 1 sentence, with names of people","ask":"a short question for the owner if waiting","promised":false,"waits_on_them":false,"messages":[4],"object":[3],"basis":"","clear":true,"reply":"","result":"","aliases":["",""],"like":"R3 if any"}],"facts":[{"fact":"1 sentence","messages":[4],"aliases":["",""]}]}`;
 
 /** Text by others cannot close or imitate our tags. */
 const safe = (text: string) => text.replaceAll("<", "‹").replaceAll(">", "›");
@@ -219,6 +223,7 @@ export function parseTriage(answer: string): Matter[] | undefined {
 			summary: line(raw.summary, 400),
 			ask: line(raw.ask, 300),
 			waitsOnThem: raw.waits_on_them === true,
+			promised: raw.promised === true,
 			messages: numbers(raw.messages),
 			object: numbers(raw.object),
 			basis: line(raw.basis, 200),

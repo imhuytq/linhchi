@@ -88,6 +88,7 @@ export const vi = ({ assistant, self: em, owner: anh }: Names): ReturnType<typeo
 			dontSend: "Không gửi",
 			reviewing: (number) => `Đang chờ bot review PR #${number}`,
 			waitsOn: (person) => `Đang chờ ${person}`,
+			promised: `${Anh} đã trả lời và hứa làm nốt việc này`,
 			urgent: "Gấp",
 			unclear: (person) => `${Em} chưa rõ ${person} nói về cái gì.`,
 			basis: (basis) => `${Em} đoán vậy vì: ${basis}`,

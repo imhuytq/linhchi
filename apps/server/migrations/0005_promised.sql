@@ -1,0 +1,1 @@
+ALTER TABLE `items` ADD `promised` integer DEFAULT false NOT NULL;

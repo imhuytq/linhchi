@@ -225,6 +225,7 @@ export function vi(calls: { self: string; owner: string }): Messages {
 			whichTopic: "Việc này thuộc kênh nào?",
 			reviewing: (number) => `🤖 Đang chờ bot review PR #${number}`,
 			waitsOn: (person) => `⏳ Đang chờ ${person}`,
+			promised: `🤝 ${Anh} đã trả lời và hứa làm nốt việc này`,
 			askBack: "❓ Hỏi lại",
 			answer: (text) => `✅ Xong, trả lời “${text}”`,
 			doneButton: "✅ Xong",

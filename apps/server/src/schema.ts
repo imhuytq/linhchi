@@ -284,6 +284,8 @@ export const items = sqliteTable(
 		reminders: integer().notNull().default(0),
 		/** Who must act next: the owner, or the one who asked. */
 		waits_on: text({ enum: ITEMS_WAITS_ON }).notNull().default("owner"),
+		/** The owner answered, and said they would still do it. */
+		promised: flag().notNull().default(false),
 		/** Why the assistant thinks this is what was meant. */
 		basis: text().notNull().default(""),
 		unclear: flag().notNull().default(false),

@@ -255,6 +255,38 @@ test("one card per request: news updates it, reminders follow, Minh's answer clo
 	assert.equal(await desk.openList(), "");
 });
 
+test("an answer next to the thread finds its request, and what Minh promises stays as that", async () => {
+	const root = slack.say("G1", now, ME, "chuyện hôm qua", undefined, "group");
+	await later(2);
+	slack.say("G1", now, "U2", "anh chạy giúp em nhé", root, "group");
+	answers.push([matter({ summary: "Bình nhờ chạy" })]);
+	await later(2);
+	slack.say("G1", now, ME, "done em", undefined, "group");
+	answers.push([matter({ fit: "skip", request: "R1", settled: true })]);
+	await later(2);
+	assert.match(asked.at(-1)!, /R1: \[request\] Bình, .*\d\d:\d\d.*, in a thread of this chat: Bình nhờ chạy/);
+	assert.equal(desks.openRequests().length, 0);
+
+	slack.say("D1", now, "U2", "sao cái này còn làm tay thế anh");
+	answers.push([matter({ summary: "Bình hỏi sao còn làm tay" })]);
+	await later(2);
+	slack.say("D1", now, ME, "xong rồi, để anh xem nốt mấy cái còn thiếu");
+	answers.push([matter({ request: "R2", promised: true, summary: "Minh sẽ xem nốt mấy cái còn thiếu" })]);
+	await later(2);
+	assert.match(board.edits.at(-1)!.card.text, /sẽ xem nốt[\s\S]*🤝 Anh đã trả lời và hứa làm nốt/);
+	const posts = board.posts.length;
+	await later(3 * 60);
+	assert.equal(board.posts.length, posts, "who has just answered is not reminded within the hour");
+	await later(21 * 60);
+	assert.match(board.posts.at(-1)!.card.text, /R2\. /, "but the next morning");
+
+	slack.say("D1", now, "U2", "vâng anh");
+	answers.push([matter({ request: "R2", promised: false, summary: "Bình đồng ý" })]);
+	await later(2);
+	assert.match(asked.at(-1)!, /R2: \[request\]\[promised by the owner\] Bình, .*, in this chat: /);
+	assert.equal(desks.openRequests()[0]!.promised, true, "what others say does not take it back");
+});
+
 test("before reminding, checks reactions and the pull request", async () => {
 	slack.say("D1", now, "U2", "ok không?");
 	slack.say("D2", now, "U3", `duyệt ${PR}`);
