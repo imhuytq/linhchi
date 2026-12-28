@@ -3,7 +3,7 @@ import { say } from "../i18n/say.ts";
 import { vi } from "../i18n/vi.ts";
 import { hideSecrets } from "../text.ts";
 
-// Rules carried over from integrations/memory_guard.py. They reduce, not eliminate, the chance of storing secrets.
+// These rules reduce, not eliminate, the chance of storing secrets.
 export const MAX_LEN = 175;
 const CATEGORIES = ["personal", "work"] as const;
 type Category = (typeof CATEGORIES)[number];
@@ -20,27 +20,43 @@ const WORK_TERMS = word(
 		"nha cung cap|bao cao noi bo|hop|lich hop|trien khai|doanh nghiep|nhan vien|doi tac|khach|giam doc|" +
 		"repository|production|may chu",
 );
+/** Ordinary words at work, as in "the forgotten password page". In a private note they rather announce a secret. */
+const TECHNICAL = word(
+	`access code|passcode|api[ -]?key|apikey|signature|webhook secret|secret|password|passphrase|credential${W}*|key|` +
+		`token|auth${W}*|bearer|otp|pin|cookie|session|mat khau|mat ma|khoa|bao mat|email|source code|ma nguon|ma truy cap`,
+);
 const SENSITIVE = [
 	word(
-		"tuyet mat|han che pho bien|khong chia se|restricted|proprietary|access code|passcode|" +
-			"api[ -]?key|apikey|signature|webhook secret|credential|thong tin lien he|ho so nhan su|" +
+		"tuyet mat|han che pho bien|khong chia se|restricted|proprietary|thong tin lien he|ho so nhan su|" +
 			"bang luong|loi nhuan|bien loi nhuan|gia tri hop dong",
 	),
 	word(
-		`secret|confidential|private|internal|password|passphrase|credential${W}*|key|token|auth${W}*|` +
-			"bearer|otp|pin|cookie|session|salary|client|customer|nda|contract|mat khau|mat ma|khoa|bi mat|" +
-			"bao mat|noi bo|nhay cam|tai khoan|khach hang|doi tac|thu nhap|hop dong|ngan sach|doanh thu|" +
-			"tai chinh|chi phi|don gia|gia ban|gia mua|sdt|dien thoai|dia chi|email|ma nguon|ma truy cap|" +
+		"confidential|private|internal|salary|client|customer|nda|contract|bi mat|" +
+			"noi bo|nhay cam|tai khoan|khach hang|doi tac|thu nhap|hop dong|ngan sach|doanh thu|" +
+			"tai chinh|chi phi|don gia|gia ban|gia mua|sdt|dien thoai|dia chi|" +
 			"du lieu ca nhan|cmnd|cccd|ho chieu|so the|stk",
 	),
 	word(
 		"account (?:number|details)|bank account|credit card|debit card|card number|social security|ssn|passport|" +
-			"phone|address|wages?|income|budget|revenue|profit|price|source code|customers|clients",
+			"phone|address|wages?|income|budget|revenue|profit|price|customers|clients",
 	),
 	new RegExp(`\\p{Nd}{5}|${W}{15}|_|//|${W}\\.${W}|(?:\\p{Nd}[ .-]*){9}|[A-Za-z0-9+/]{24,}`, "u"),
 ];
 
 const plain = (text: string) => text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replaceAll("đ", "d");
+
+// A name for a secret with something close behind it that looks like one: letters mixed with digits, or a short code.
+const NEAR = "(?!\\w)[^.;\\n]{0,24}?(?<!\\w)";
+const NAMED_VALUE = new RegExp(
+	`(?<!\\w)(?:mat khau|mat ma|password|passwd|passphrase|passcode|pass|token|secret|key|khoa|ma truy cap|access code)${NEAR}` +
+		"(?!oauth|argon|sha\\d|hs\\d|rs\\d|es\\d|base\\d)(?=\\w*[a-z])(?=\\w*\\d)\\w{6,}",
+);
+const CODE = new RegExp(`(?<!\\w)(?:pin|otp|passcode|mat khau|password)${NEAR}(?<![\\w/-])\\d{4,8}(?![\\w/-])`);
+/** Whether a text holds a secret itself, and not only a word for one. It finds most, not all. */
+export function holdsSecret(input: string): boolean {
+	const text = input.normalize("NFC");
+	return hideSecrets(text) !== text || NAMED_VALUE.test(plain(text)) || CODE.test(plain(text));
+}
 
 /** The note's category and label; throws a reason that is safe to show. */
 export function classify(input: string): { category: Category; label: string; content: string } {
@@ -52,8 +68,9 @@ export function classify(input: string): { category: Category; label: string; co
 	const body = content.slice(match.label.length + 2).trim();
 	if (!/^[\p{L}\p{N}_ ,./()+–:%#&'’-]{2,175}$/u.test(body)) throw new Error(words.characters);
 	const lower = content.toLowerCase();
-	if (word("lương|luong").test(lower) || word("mật").test(lower)) throw new Error(words.salary);
+	if (word("lương|luong").test(lower) || word("mật(?! (?:khẩu|mã))").test(lower)) throw new Error(words.salary);
 	let text = plain(content);
+	if (holdsSecret(content) || (match.category === "personal" && TECHNICAL.test(text))) throw new Error(words.sensitive);
 	if (match.category === "personal" && WORK_TERMS.test(text)) throw new Error(words.isWork);
 	// Technology names, versions, times and dates are fine; other dotted names, addresses and long digit runs are not.
 	text = text.replace(/\b(node|next|vue|react|express|nuxt)\.js\b/g, "$1js").replace(/(?<!\w)\.net\b/g, "dotnet");
@@ -74,17 +91,17 @@ export function checkDetail(input: string): string {
 	const detail = input.replaceAll("\r\n", "\n").trim().normalize("NFC");
 	const words = say().memory;
 	if ([...detail].length > MAX_DETAIL) throw new Error(words.detailTooLong(MAX_DETAIL));
-	if (hideSecrets(detail) !== detail) throw new Error(words.secret);
+	if (holdsSecret(detail)) throw new Error(words.secret);
 	return detail;
 }
 
 const PRIVATE = word(
-	"mat khau|password|passcode|otp|ma pin|so tai khoan|stk|chuyen khoan|bank account|account number|the tin dung|" +
+	"so tai khoan|stk|chuyen khoan|bank account|account number|the tin dung|" +
 		"credit card|cmnd|cccd|ho chieu|passport|bang luong|payroll|salary",
 );
 /** Whether something that others said may be recorded at all: no secrets, money, ways to reach people, or addresses. */
 export const mayKeep = (text: string): boolean =>
-	hideSecrets(text) === text &&
+	!holdsSecret(text) &&
 	!word("lương").test(text.toLowerCase().normalize("NFC")) &&
 	!PRIVATE.test(plain(text)) &&
 	!/(?:\p{Nd}[ .-]*){9}|\S@\S+\.\S|:\/\/|\bwww\./u.test(text);

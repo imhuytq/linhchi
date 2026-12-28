@@ -117,6 +117,7 @@ When the owner asks about the past (who asked for what, what became of it, what 
 1. search_memory first, with synonyms and words in both the owner's language and English.
 2. If that is not enough for a sure answer, search at the same time wherever it could be: every connected service that may hold it. Open the thread or page itself; do not answer from an excerpt alone.
 3. If you still find nothing, change the words, drop conditions, or try another person or period. At most 3 rounds.
+When they ask how far something is, what you remember may be out of date. Use search_memory to learn what it is and where it is kept, then always look at how it stands now: its task, its pull request and the latest messages about it, in the connected services that hold them. Say what is done, what is left and who it waits for, with the date of each. When a service cannot be reached, say so.
 Answer with a link to where you found it and the date. If you find nothing, say where you looked and for which words; do not guess. If several things match, name 2 or 3 for the owner to choose from.
 
 ## Safety

@@ -8,7 +8,6 @@ import { type BoardCard, HomeGone } from "../src/plugin.ts";
 import { type CatalogTool, callContext } from "../src/tools.ts";
 import { database } from "./helpers.ts";
 
-// The cases of integrations/test_memory_guard.py.
 const WORK = [
 	"Dự án: HM",
 	"Tiến độ: A-42 thử nghiệm ngày 20/12/2026",
@@ -20,6 +19,11 @@ const WORK = [
 	"Thời hạn: Atlas bàn giao bản beta trước 17:00 ngày 30/12",
 	"Ưu tiên: Atlas giảm 30% độ trễ API trong quý 1",
 	"Kiến trúc: Atlas dùng C# và .NET cho dịch vụ thanh toán",
+	// Words for a secret, without one.
+	"Tiến độ: Tính năng quên mật khẩu đã xong backend, còn giao diện",
+	"Quyết định: Atlas gửi mã OTP qua email, hết hạn sau 15 phút",
+	"Kiến trúc: Atlas dùng token OAuth2, khoá xoay vòng mỗi tháng",
+	"Vấn đề: lỗi quên mật khẩu ABC-1234 chờ An từ 28/12/2026",
 ];
 const PERSONAL = [
 	"Sở thích: Anh thích trà ô long",
@@ -29,10 +33,13 @@ const PERSONAL = [
 ];
 const REJECTED = [
 	"Dự án: Atlas confidential",
-	"Dự án: Atlas chứa mật khẩu mẫu",
-	"Quyết định: Atlas API key mẫu",
-	"Dự án: Atlas token mẫu",
-	"Phân công: Atlas có email liên hệ",
+	"Dự án: Atlas có mật khẩu là hoahong",
+	"Dự án: Atlas đổi mật khẩu sang hoahong88",
+	"Quy trình: Atlas mở bằng mã PIN 4821",
+	"Cá nhân: mật khẩu wifi nhà",
+	"Quyết định: Atlas API key là abc",
+	"Dự án: Atlas token: abc",
+	"Phân công: Atlas có thông tin liên hệ",
 	"Tiến độ: Atlas vượt ngân sách",
 	"Dự án: Atlas dữ liệu khách hàng",
 	"Cuộc họp: Atlas - tài liệu mật",
@@ -50,12 +57,12 @@ const REJECTED = [
 	"Cá nhân: STK 0123456789",
 ];
 
-test("the memory guard decides as the Python one does", () => {
+test("the memory guard lets ordinary notes through, and no secrets", () => {
 	for (const note of WORK) assert.equal(classify(note).category, "work", note);
 	for (const note of PERSONAL) assert.equal(classify(note).category, "personal", note);
 	for (const note of REJECTED) assert.throws(() => classify(note), Error, note);
 	assert.equal(classify("Sở thích: Anh thích trà".normalize("NFD")).category, "personal");
-	assert.throws(() => classify("Dự án: Atlas mật khẩu mẫu".normalize("NFD")));
+	assert.throws(() => classify("Dự án: Atlas mật khẩu là hoahong".normalize("NFD")));
 });
 
 test("notes: guarded, replaced when no longer true, and gone when Minh says so", async () => {
@@ -69,8 +76,8 @@ test("notes: guarded, replaced when no longer true, and gone when Minh says so",
 		};
 		const [remember, read, forget] = memory.tools() as [CatalogTool, CatalogTool, CatalogTool];
 		assert.equal(await memory.forConversation(), "");
-		assert.match(await run(remember, { content: "Dự án: Atlas token mẫu" }), /^LỖI Not stored/);
-		assert.match(await run(remember, { content: "Dự án: Atlas", aliases: "mật khẩu Atlas" }), /^LỖI Not stored/);
+		assert.match(await run(remember, { content: "Dự án: Atlas token: abc" }), /^LỖI Not stored/);
+		assert.match(await run(remember, { content: "Dự án: Atlas", aliases: "mật khẩu là hoahong" }), /^LỖI Not stored/);
 		await run(remember, { content: "Sở thích: Anh thích trà ô long", aliases: "đồ uống, tea, công việc" });
 		await run(remember, { content: "Sở thích: Anh thích trà ô long" });
 		assert.equal(await memory.forConversation(), "[N1] Sở thích: Anh thích trà ô long");

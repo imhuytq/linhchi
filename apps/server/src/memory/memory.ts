@@ -146,7 +146,7 @@ export class Memory {
 					`Stores a lasting note in the owner's language. content: one line, at most ${MAX_LEN} characters, starting with a label and ": ". ` +
 					`Private matters: ${labels.personal.join(", ")}. Work: ${labels.work.join(", ")}. ` +
 					"detail: the background, reasons and steps, when there is more to know than the line says. " +
-					"No secrets, finances, contact details or passing things. When a note is no longer true or can be made better, " +
+					"No secrets, finances, contact details or passing things; that a feature deals with passwords is fine, a password is not. When a note is no longer true or can be made better, " +
 					"use replaces instead of adding another; give its detail again as far as that is still true.",
 				parameters: {
 					type: "object",

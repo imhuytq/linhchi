@@ -116,7 +116,12 @@ test("facts are a bonus: what is not as asked for is left out, and secrets never
 		[{ text: "Dùng pnpm", messages: [2], aliases: "npm" }],
 	);
 	for (const bad of ["", "{}", '{"facts":"x"}']) assert.deepEqual(parseFacts(bad), [], bad);
-	for (const text of ["Nhóm dùng pnpm 9 thay cho npm", "Token hết hạn sau 7 ngày", "An phụ trách email chào mừng"])
+	for (const text of [
+		"Quên mật khẩu thì gửi mã qua thư, hết hạn sau 15 phút",
+		"Nhóm dùng pnpm 9 thay cho npm",
+		"Token hết hạn sau 7 ngày",
+		"An phụ trách email chào mừng",
+	])
 		assert.equal(mayKeep(text), true, text);
 	for (const text of [
 		"Mật khẩu là hoa hồng",
