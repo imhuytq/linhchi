@@ -109,6 +109,7 @@ export function manageApi(m: Managed): Hono {
 		if (!old) return missing(c);
 		const action = c.req.param("action");
 		if (action === "remove") return done(c, await m.schedules.remove(old.id));
+		if (action === "run" && m.pause.since()) return refuse(c, say().schedules.allPaused);
 		if (action === "run") return done(c, await m.schedules.runOnce(old.id));
 		if (action === "resume" && isPast(old)) return refuse(c, say().schedules.pastAgain);
 		return done(c, await m.schedules.setPaused(old.id, action === "pause"));

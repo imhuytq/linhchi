@@ -178,6 +178,7 @@ test("while everything is paused, repeated runs are left out and what was asked 
 	assert.equal((await schedules.get(daily.id))!.next_at!.toISOString(), "2026-12-29T03:00:00.000Z");
 	const tool = scheduleTool(schedules, { tool: () => undefined, look: async () => "" }, { paused: () => paused });
 	assert.match(JSON.stringify(await tool.execute("1", { action: "list" } as never)), /paused everything/);
+	assert.match(JSON.stringify(await tool.execute("1", { action: "run", id: 2 } as never)), /Đang tạm dừng tất cả/);
 
 	paused = false;
 	await scheduler.tick(at("12:00:00"));

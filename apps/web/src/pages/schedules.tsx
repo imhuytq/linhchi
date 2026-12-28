@@ -175,7 +175,7 @@ function ScheduleRow({ schedule: s, onEdit }: { schedule: ScheduleInfo; onEdit: 
 					{s.until && words.stopsWhen(s.until)}
 				</p>
 			)}
-			{s.failingSince && <p className="text-xs text-destructive">{words.failing(when(s.failingSince))}</p>}
+			{s.failingSince && <p className="text-xs text-destructive">{words.failing(when(s.failingSince), s.paused)}</p>}
 			{!s.paused && s.perDay > 24 && <p className="text-xs text-destructive">{words.often(s.perDay)}</p>}
 			<footer className="flex flex-wrap gap-2">
 				<Button size="sm" variant="outline" onPress={onEdit}>

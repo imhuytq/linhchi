@@ -246,7 +246,7 @@ export const vi = ({ assistant, self: em, owner: anh }: Names): ReturnType<typeo
 			goesTo: "Gửi kết quả vào",
 			closed: (title) => `${title} (đã đóng, gửi vào Mọi thứ)`,
 			into: (channel) => ` · vào ${channel}`,
-			failing: (time) => `Lỗi liên tục từ ${time}. Quá một ngày và 10 lần thì lịch tự tắt.`,
+			failing: (time, off) => `Lỗi liên tục từ ${time}.${off ? "" : " Quá một ngày và 10 lần thì lịch tự tắt."}`,
 			soon: "Sắp chạy",
 			run: "Chạy thử",
 			removed: "Đã xoá lịch",

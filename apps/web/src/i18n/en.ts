@@ -253,7 +253,8 @@ export const en = ({ assistant }: Names) => ({
 		goesTo: "Send the result to",
 		closed: (title: string) => `${title} (closed, goes to Everything)`,
 		into: (channel: string) => ` · to ${channel}`,
-		failing: (time: string) => `Every run since ${time} failed. After a day and 10 runs it turns itself off.`,
+		failing: (time: string, off: boolean) =>
+			`Every run since ${time} failed.${off ? "" : " After a day and 10 runs it turns itself off."}`,
 		soon: "About to run",
 		run: "Try it",
 		removed: "Schedule deleted",

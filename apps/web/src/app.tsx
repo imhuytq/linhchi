@@ -68,7 +68,7 @@ function PauseButton() {
 	return (
 		<Button
 			variant="ghost"
-			className="h-auto justify-start gap-3 px-3 py-2.5 font-normal text-muted-foreground md:py-1.5"
+			className="h-auto justify-start gap-3 border-0 px-3 py-2.5 font-normal text-muted-foreground md:py-1.5"
 			isDisabled={busy}
 			onPress={() => save("/pause", { on: true }, undefined, words.paused)}
 		>
@@ -148,12 +148,12 @@ function List({ assistant }: { assistant: string }) {
 					{nav[name]}
 				</Item>
 			))}
-			<PauseButton />
 			{others.length > 0 && (
 				<Item to="/chat" icon={MessagesSquareIcon}>
 					{chat.old}
 				</Item>
 			)}
+			<PauseButton />
 		</nav>
 	);
 }

@@ -462,6 +462,7 @@ export function scheduleTool(
 				return textResult(`${what}: ${shown(s)}${often}${note}`);
 			};
 			if (action === "remove") return answer("Deleted", await kept.remove(id));
+			if (action === "run" && paused?.()) return textResult(say().schedules.allPaused, true);
 			if (action === "run") return answer("Will run within 15 seconds", await kept.runOnce(id));
 			if (action === "pause") return answer("Turned off", await kept.setPaused(id, true));
 			if (action === "resume") {

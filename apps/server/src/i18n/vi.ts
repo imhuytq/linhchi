@@ -89,6 +89,7 @@ export function vi(calls: { self: string; owner: string }): Messages {
 			until: (until) => `dừng khi: ${until}`,
 			waiting: (list) => `Đang chờ ${anh}:\n${list}`,
 			goesTo: (channel) => `kết quả vào kênh ${channel}`,
+			allPaused: "Đang tạm dừng tất cả nên chưa chạy được. Cần bấm “Chạy tiếp” trên web trước.",
 			noChannel: "Không có kênh này, hoặc kênh đã đóng.",
 			gaveUp: (title, times, id) =>
 				`⚠️ ${title}: lỗi ${times} lần liền, đã hơn một ngày, nên ${em} tắt lịch này (L${id}). Khi nào ổn, ${anh} bật lại ở trang Lịch hoặc bảo ${em}.`,

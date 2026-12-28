@@ -88,6 +88,7 @@ export const en = {
 		until: (until: string) => `until: ${until}`,
 		waiting: (list: string) => `Waiting for you:\n${list}`,
 		goesTo: (channel: string) => `result goes to the channel ${channel}`,
+		allPaused: "Everything is paused, so this cannot run. Press “Go on” on the web page first.",
 		noChannel: "There is no such channel, or it is closed.",
 		gaveUp: (title: string, times: number, id: number) =>
 			`⚠️ ${title}: this failed ${times} times in a row, for more than a day, so I turned the schedule off (L${id}). Once it can work again, turn it on under Schedules or tell me to.`,
