@@ -1,8 +1,8 @@
 import { type FormEvent, useState } from "react";
-import { Field, Pick, Rows, Save, Search, useSave } from "@/components/form";
+import { Field, Rows, Save, Search, useSave } from "@/components/form";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Switch } from "@/components/ui/switch";
 import { locale, say } from "@/i18n/say";
 import type { ModelOption, ModelsInfo } from "@/lib/data";
 
@@ -27,7 +27,6 @@ export const ModelsForm = ({ info }: { info: ModelsInfo }) => (
 	<div className="flex flex-col gap-4">
 		<ModelForm part="writer" info={info} />
 		<ModelForm part="decider" info={info} />
-		{info.decider && (info.mode !== "off" || info.compared.length > 0) && <Compared rows={info.compared} />}
 	</div>
 );
 
@@ -59,13 +58,9 @@ function ModelForm({ part, info }: { part: Part; info: ModelsInfo }) {
 				<form onSubmit={submit}>
 					<Rows>
 						{part === "decider" && (
-							<Pick
-								label={words.use}
-								hint={words.modeHints[mode]}
-								value={mode}
-								all={(["off", "try", "on"] as const).map((m) => ({ value: m, label: words.modes[m] }))}
-								onChange={setMode}
-							/>
+							<Field label={words.use} hint={words.modeHints[mode]}>
+								{(id) => <Switch id={id} isSelected={mode === "on"} onChange={(on) => setMode(on ? "on" : "off")} />}
+							</Field>
 						)}
 						{!off && (
 							<>
@@ -125,46 +120,6 @@ function ModelForm({ part, info }: { part: Part; info: ModelsInfo }) {
 					</Rows>
 				</form>
 			</CardContent>
-		</Card>
-	);
-}
-
-/** How the model that decides did next to the one that writes. */
-function Compared({ rows }: { rows: ModelsInfo["compared"] }) {
-	const words = say().models;
-	const skip = rows.find((r) => r.purpose === "requests" && r.question === "skip");
-	const others = rows.filter((r) => r.compared > 0 && r.question !== "skip");
-	return (
-		<Card>
-			<CardHeader>
-				<CardTitle>{words.sofar}</CardTitle>
-				<CardDescription>
-					{rows.length === 0 && words.nothingYet}
-					{skip && words.skipped(skip.total, skip.yes, skip.compared, skip.compared - skip.right)}
-				</CardDescription>
-			</CardHeader>
-			{others.length > 0 && (
-				<CardContent>
-					<Table aria-label={words.sofar}>
-						<TableHeader>
-							<TableHead isRowHeader>{words.question}</TableHead>
-							<TableHead className="text-end">{words.sure}</TableHead>
-							<TableHead className="text-end">{words.same}</TableHead>
-						</TableHeader>
-						<TableBody className="tabular-nums">
-							{others.map((r) => (
-								<TableRow key={`${r.purpose} ${r.question}`} id={`${r.purpose} ${r.question}`}>
-									<TableCell className="whitespace-normal">{words.questions[r.question] ?? r.question}</TableCell>
-									<TableCell className="text-end">
-										{r.compared}/{r.total}
-									</TableCell>
-									<TableCell className="text-end">{Math.round((r.right / r.compared) * 100)}%</TableCell>
-								</TableRow>
-							))}
-						</TableBody>
-					</Table>
-				</CardContent>
-			)}
 		</Card>
 	);
 }

@@ -220,18 +220,4 @@ test("a decision model may rule a change out, but only when it is sure, also tha
 	decider.says = new Error("down");
 	await run(id, "PR 5: open, 3 views");
 	assert.deepEqual([asked.length, said.length], [2, 2]);
-
-	decider.mode = "try";
-	decider.recorded.length = 0;
-	decider.says = { tell: 0.02, done: 0.01 };
-	await run(id, "PR 5: open, 4 views");
-	assert.deepEqual([asked.length, said.length], [3, 3], "on trial nothing changes");
-	assert.deepEqual(
-		decider.recorded.map((o) => [o.question, o.agreed]),
-		[
-			["skip", false],
-			["tell", false],
-			["done", true],
-		],
-	);
 });

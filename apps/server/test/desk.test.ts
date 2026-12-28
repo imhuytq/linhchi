@@ -1128,7 +1128,6 @@ test("a decision model spares the model that writes what is sure to need nobody,
 	slack.say("D1", now, "U2", "haha chuẩn luôn");
 	await later(2);
 	assert.deepEqual([decider.asked.length, asked.length, board.posts.length], [1, 0, 0]);
-	assert.deepEqual(decider.recorded, [{ question: "skip", said: true, sure: true, agreed: null }]);
 	await later(2);
 	assert.equal(decider.asked.length, 1, "it is done with");
 
@@ -1176,28 +1175,4 @@ test("what the decision model is sure of holds for a single matter, and the writ
 		[null, null],
 		"with two matters nobody knows which was meant, and a request is never dropped",
 	);
-});
-
-test("on trial both read everything, nothing changes, and the answers are compared", async () => {
-	decider.mode = "try";
-	decider.says = QUIET_TALK;
-	slack.say("D1", now, "U2", "anh duyệt giúp em");
-	answers.push([matter({ waiting: true })]);
-	await later(2);
-	assert.equal(desks.openRequests().length, 1);
-	assert.doesNotMatch(asked[0]!, /sorted already/);
-	const said = Object.fromEntries(decider.recorded.map((o) => [o.question, [o.sure, o.agreed]]));
-	assert.deepEqual(said, {
-		skip: [true, false],
-		waiting: [true, false],
-		channel: [true, true],
-		request: [true, true],
-		urgent: [true, true],
-	});
-	decider.recorded.length = 0;
-	slack.say("D2", now, "U3", "haha");
-	answers.push([matter({ fit: "skip" })]);
-	decider.says = { ...QUIET_TALK, request: "none" };
-	await later(2);
-	assert.deepEqual(decider.recorded, [{ question: "skip", said: true, sure: true, agreed: true }]);
 });

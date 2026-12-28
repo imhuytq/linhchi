@@ -215,13 +215,8 @@ export interface ModelsInfo {
 	}[];
 	writer: { provider: string; model: string };
 	decider: { provider: string; model: string } | null;
-	/** Of the one that decides. try: it is asked as well, only to compare. on: what it is sure of counts. */
-	mode: "off" | "try" | "on";
-	/**
-	 * How it did so far. `purpose`: requests, check or memory. In the question `skip`, `yes` counts what it would leave, or
-	 * left, to nobody. `right`: of those `compared`, how often the model that writes came to the same.
-	 */
-	compared: { purpose: string; question: string; total: number; yes: number; compared: number; right: number }[];
+	/** Of the one that decides. on: what it is sure of counts. */
+	mode: "off" | "on";
 }
 /** A service that can be connected, with the form for an account of it. */
 export interface PluginInfo {

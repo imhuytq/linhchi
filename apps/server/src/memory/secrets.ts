@@ -8,7 +8,7 @@ import { errorKind, log } from "../log.ts";
 export async function secretsIn(decider: Decider, texts: string[]): Promise<boolean[]> {
 	const none = texts.map(() => false);
 	if (decider.mode === "off" || texts.length === 0) return none;
-	const look = async () => {
+	try {
 		const questions = texts.map((_, i) => [
 			`text_${i + 1}`,
 			{
@@ -23,26 +23,9 @@ export async function secretsIn(decider: Decider, texts: string[]): Promise<bool
 		]);
 		const state = Object.fromEntries(texts.map((text, i) => [`text_${i + 1}`, text]));
 		const answers = await decider.decide("memory", state, Object.fromEntries(questions));
-		return texts.map((_, i) => sureOf(answers, `text_${i + 1}`));
-	};
-	const failed = (error: unknown) => {
+		return texts.map((_, i) => sureOf(answers, `text_${i + 1}`) === true);
+	} catch (error) {
 		log("secrets.failed", { error: errorKind(error) });
 		return none;
-	};
-	if (decider.mode === "on") return look().then((found) => found.map((f) => f === true), failed);
-	// Only to compare with the rules, which found nothing: nobody has to wait for that.
-	void look().then(
-		(found) =>
-			decider.record(
-				"memory",
-				found.map((f) => ({
-					question: "secret",
-					said: f === true,
-					sure: f !== undefined,
-					agreed: f === undefined ? null : !f,
-				})),
-			),
-		failed,
-	);
-	return none;
+	}
 }

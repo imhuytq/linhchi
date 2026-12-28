@@ -12,7 +12,7 @@ import type { DeskStore, Item, Place } from "./desk-store.ts";
 import { keep } from "./facts.ts";
 import { file, unread } from "./filing.ts";
 import { byOthers, type Knowledge, type Line, Reader } from "./reader.ts";
-import { compare, decidedNote, type Sorted, settle, sort } from "./sorting.ts";
+import { decidedNote, type Sorted, settle, sort } from "./sorting.ts";
 import type { Fact, Matter } from "./triage.ts";
 
 const MINUTE = 60_000;
@@ -211,13 +211,11 @@ export class Intake {
 			corrections: this.#desk.corrections(),
 		};
 		const { decider } = this.#o;
-		const sorting =
-			decider.mode === "off" ? undefined : this.#sort(reader, { place, lines: first.lines, known, now, others });
-		const sorted = decider.mode === "on" ? await sorting : undefined;
+		const sorted =
+			decider.mode === "on" ? await this.#sort(reader, { place, lines: first.lines, known, now, others }) : undefined;
 		if (sorted?.skip) {
 			this.#failures.delete(place.key);
 			this.#desk.markHandled(place.key, until, now);
-			await decider.record("requests", [{ question: "skip", said: true, sure: true, agreed: null }]);
 			return log("desk.skipped", { messages: said.length });
 		}
 
@@ -239,7 +237,6 @@ export class Intake {
 		} catch (error) {
 			failure = error;
 		}
-		const answered = matters;
 		if (!matters) {
 			if (!this.#failed(place.key, !failure, now, failure)) return;
 			matters = others ? [unread(label)] : []; // say so rather than drop it unseen
@@ -273,11 +270,6 @@ export class Intake {
 		});
 		log("desk.read", { messages: lines.filter((l) => l.isNew).length, matters: matters.length, added, kept });
 		for (const { item, card } of changed) await this.#o.changed(item, card);
-		if (decider.mode === "try" && answered) {
-			const recorded = changed.length + added + kept > 0;
-			// Not waited for: this is only to compare.
-			void sorting?.then((s) => s && decider.record("requests", compare(s, answered, recorded)));
-		}
 	}
 
 	/** What a decision model makes of the new messages. Undefined when it cannot tell: then they are read as usual. */

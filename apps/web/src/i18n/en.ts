@@ -275,10 +275,8 @@ export const en = ({ assistant }: Names) => ({
 		deciderNote:
 			"Writes nothing, only picks answers, for much less money. It sorts Slack messages, judges changes that schedules watch for, and looks for passwords in notes. Where it is not sure, the model that writes takes over.",
 		use: "Use",
-		modes: { off: "Off", try: "Try it out", on: "On" },
 		modeHints: {
 			off: "The model that writes does everything.",
-			try: "Both read everything and you see below how often they agree. Nothing changes yet, and it costs a little more.",
 			on: "What it is sure needs nobody is left out without a word.",
 		},
 		provider: "From",
@@ -299,23 +297,6 @@ export const en = ({ assistant }: Names) => ({
 		sent: (provider: string) =>
 			`What it decides about is sent to ${provider}: messages from Slack, what schedules look at, and new notes.`,
 		trying: "Trying it out…",
-		sofar: "How it did so far",
-		nothingYet: "Nothing to compare yet. Numbers come with the next new messages.",
-		skipped: (total: number, skipped: number, compared: number, wrong: number) =>
-			`Of ${count(total, "group")} of messages it left out ${skipped}.${compared > 0 ? ` ${compared} of those were read by the model that writes too, which still recorded something from ${wrong}.` : ""}`,
-		question: "Question",
-		sure: "Sure",
-		same: "Same answer",
-		questions: {
-			waiting: "Does someone wait for you",
-			channel: "Which channel",
-			request: "Which open request",
-			urgent: "Is it urgent",
-			settled: "Is the request done",
-			tell: "Is the change worth telling",
-			done: "Is the watch over",
-			secret: "Does a note hold a password",
-		} as Record<string, string>,
 	},
 	connections: {
 		note: `The services that ${assistant} works with. Each may have several accounts, such as one for work and one of your own.`,

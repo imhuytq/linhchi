@@ -11,7 +11,6 @@ import * as config from "./config.ts";
 import { Desk } from "./desk/desk.ts";
 import { DeskStore } from "./desk/desk-store.ts";
 import { Ai } from "./engine/ai.ts";
-import { Decisions } from "./engine/decider.ts";
 import { Engine } from "./engine/engine.ts";
 import { say } from "./i18n/say.ts";
 import { errorKind, log } from "./log.ts";
@@ -52,7 +51,6 @@ export async function createApp({ db, store, unlock }: Database, terminal?: Chan
 		store,
 		vault: new Vault(config.secretsPath),
 		spending,
-		decisions: new Decisions(db),
 		usual: { provider: "anthropic", model: config.modelId },
 	});
 	const problem = ai.problem();

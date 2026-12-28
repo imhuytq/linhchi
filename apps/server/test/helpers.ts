@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { createModels, type Message } from "@earendil-works/pi-ai";
 import { type FauxResponseStep, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { type Connection, connect, migrate } from "../src/db.ts";
-import type { Answers, Decider, Mode, Outcome, Questions } from "../src/engine/decider.ts";
+import type { Answers, Decider, Mode, Questions } from "../src/engine/decider.ts";
 import { Engine, type EngineOptions } from "../src/engine/engine.ts";
 import type { ApprovalCard, Channel } from "../src/plugin.ts";
 import { Store } from "../src/store.ts";
@@ -134,7 +134,6 @@ export class FakeDecider implements Decider {
 	mode: Mode = "off";
 	says: Record<string, number | string> | Error = {};
 	readonly asked: { state: any; questions: Questions }[] = [];
-	readonly recorded: Outcome[] = [];
 	async decide(_purpose: string, state: object, questions: Questions): Promise<Answers> {
 		this.asked.push({ state, questions });
 		const { says } = this;
@@ -151,8 +150,5 @@ export class FakeDecider implements Decider {
 				return [id, { type: "choice", choice, probabilities, confidence: 1 }];
 			}),
 		);
-	}
-	async record(_purpose: string, outcomes: Outcome[]) {
-		this.recorded.push(...outcomes);
 	}
 }

@@ -77,7 +77,7 @@ function open(over: Partial<Managed> = {}) {
 		scripts: new Scripts(db),
 		skills: new Skills("/nowhere"),
 		spending: new Spending(db),
-		ai: { writer: { name: "M" }, info: async () => ({ mode: "off" }), change: async () => {} } as never,
+		ai: { writer: { name: "M" }, info: () => ({ mode: "off" }), change: async () => {} } as never,
 		accounts,
 		accountStore,
 		...over,
@@ -366,7 +366,7 @@ test("models: a choice is checked for its form, and what is wrong with it is sai
 	const changes: object[] = [];
 	const ai = {
 		writer: { name: "M" },
-		info: async () => ({ mode: "off" }),
+		info: () => ({ mode: "off" }),
 		change: async (change: { model: string }) => {
 			if (change.model === "bad") throw new BadChoice("Không có");
 			changes.push(change);
@@ -374,7 +374,7 @@ test("models: a choice is checked for its form, and what is wrong with it is sai
 	} as never;
 	const { get, post } = open({ ai });
 	assert.deepEqual([(await get("/settings")).model, (await get("/models")).mode], ["M", "off"]);
-	const choice = { part: "decider", provider: "openai", model: "gpt-6-luna", mode: "try" };
+	const choice = { part: "decider", provider: "openai", model: "gpt-6-luna", mode: "on" };
 	const change = { ...choice, key: " k ", details: { account: " a " } };
 	assert.equal((await post("/models", change)).status, 200);
 	assert.deepEqual(changes, [{ ...choice, key: "k", details: { account: "a" } }]);
@@ -382,7 +382,7 @@ test("models: a choice is checked for its form, and what is wrong with it is sai
 	assert.deepEqual([bad.status, bad.said], [422, "Không có"]);
 	for (const wrong of [
 		{ part: "x" },
-		{ mode: "always" },
+		{ mode: "try" },
 		{ key: 5 },
 		{ model: undefined },
 		{ details: "a" },

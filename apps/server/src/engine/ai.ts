@@ -17,15 +17,7 @@ import type { Purpose, Spending } from "../spending.ts";
 import type { Store } from "../store.ts";
 import { hideSecrets, line } from "../text.ts";
 import { asker, type Classify } from "./ask.ts";
-import {
-	type Answers,
-	type Decider,
-	type Decisions,
-	MODES,
-	type Mode,
-	type Outcome,
-	type Questions,
-} from "./decider.ts";
+import { type Answers, type Decider, MODES, type Mode, type Questions } from "./decider.ts";
 import type { EngineOptions } from "./engine.ts";
 
 /** What some services need besides a key, by the name Pi knows it under. It becomes part of an address, so its form is checked. */
@@ -87,7 +79,6 @@ export interface AiOptions {
 	store: Pick<Store, "setting" | "setSetting">;
 	vault: Pick<Vault, "key" | "setKey">;
 	spending: Spending;
-	decisions: Decisions;
 	/** Used until the owner chooses another. */
 	usual: Choice;
 }
@@ -115,6 +106,8 @@ export class Ai implements Decider {
 			(await options.store.setting<Chosen & { accounts?: Record<string, string> }>(CHOSEN)) ?? {};
 		for (const [id, account] of Object.entries(accounts ?? {}))
 			chosen.details = { [id]: { account }, ...chosen.details };
+		// There was a trial then too, in which nothing it said counted.
+		if (chosen.mode && !isMode(chosen.mode)) chosen.mode = "off";
 		const ai = new Ai(options, chosen);
 		for (const { id } of ai.#models.getProviders()) {
 			const key = await options.vault.key(secretOf(id));
@@ -191,13 +184,7 @@ export class Ai implements Decider {
 		return this.#models.classify(model, { state, questions }, { ...access, signal: AbortSignal.timeout(DECIDE_MS) });
 	}
 
-	async record(purpose: Purpose, outcomes: Outcome[]): Promise<void> {
-		const model = this.#decider;
-		if (model) await this.#o.decisions.add(model.id, purpose, outcomes);
-	}
-
-	async info(): Promise<ModelsInfo> {
-		const model = this.#decider;
+	info(): ModelsInfo {
 		const options = (found: readonly (Writer | DecisionModel)[]): ModelOption[] =>
 			found.map((m) => ({
 				id: m.id,
@@ -218,7 +205,6 @@ export class Ai implements Decider {
 			writer: this.#writerChoice,
 			decider: this.#chosen.decider ?? null,
 			mode: this.mode,
-			compared: model ? await this.#o.decisions.summary(model.id) : [],
 		};
 	}
 
@@ -258,9 +244,7 @@ export class Ai implements Decider {
 		await this.#save({
 			...this.#chosen,
 			...(needs(provider).length > 0 ? { details: { ...this.#chosen.details, [provider]: details } } : {}),
-			...(part === "writer"
-				? { writer: choice }
-				: { decider: choice, mode: change.mode ?? this.#chosen.mode ?? "try" }),
+			...(part === "writer" ? { writer: choice } : { decider: choice, mode: change.mode ?? this.#chosen.mode ?? "on" }),
 		});
 	}
 

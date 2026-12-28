@@ -206,7 +206,7 @@ export function manageApi(m: Managed): Hono {
 	api.post("/scripts/:name/remove", async (c) => done(c, await m.scripts.remove(c.req.param("name"))));
 
 	api.get("/settings", (c) => c.json({ model: m.ai.writer.name } satisfies SettingsInfo));
-	api.get("/models", async (c) => c.json((await m.ai.info()) satisfies ModelsInfo));
+	api.get("/models", (c) => c.json(m.ai.info() satisfies ModelsInfo));
 	/** Chooses the model for one part. It is tried out first, and a new key is kept only when that worked. */
 	api.post("/models", async (c) => {
 		const { part, provider, model, key, details = {}, mode } = await body(c);

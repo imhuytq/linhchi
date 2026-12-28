@@ -268,10 +268,8 @@ export const vi = ({ assistant, self: em, owner: anh }: Names): ReturnType<typeo
 			deciderNote:
 				"Không viết chữ, chỉ chọn câu trả lời, nên rẻ hơn nhiều. Model này xếp tin Slack, xét thay đổi mà lịch canh thấy, và tìm mật khẩu trong ghi nhớ. Khi nó không chắc, model viết chữ làm thay.",
 			use: "Sử dụng",
-			modes: { off: "Tắt", try: "Chạy thử", on: "Bật" },
 			modeHints: {
 				off: "Model viết chữ làm mọi việc.",
-				try: `Cả hai cùng đọc, và ${anh} xem được bên dưới chúng giống nhau bao nhiêu. Cách làm việc chưa đổi, chi phí tăng một chút.`,
 				on: "Tin nào nó chắc chắn không cần ai xử lý thì được bỏ qua mà không báo.",
 			},
 			provider: "Nhà cung cấp",
@@ -297,23 +295,6 @@ export const vi = ({ assistant, self: em, owner: anh }: Names): ReturnType<typeo
 			sent: (provider) =>
 				`Những gì nó xét được gửi tới ${provider}: tin nhắn Slack, dữ liệu mà lịch canh xem, và ghi nhớ mới.`,
 			trying: "Đang gọi thử…",
-			sofar: "Kết quả tới giờ",
-			nothingYet: "Chưa có gì để so. Số liệu sẽ có khi có tin mới.",
-			skipped: (total, skipped, compared, wrong) =>
-				`Trong ${total} nhóm tin, nó bỏ qua ${skipped}.${compared > 0 ? ` Model viết chữ đọc lại ${compared} nhóm trong số đó và vẫn ghi lại điều gì đó từ ${wrong} nhóm.` : ""}`,
-			question: "Câu hỏi",
-			sure: "Chắc chắn",
-			same: "Giống nhau",
-			questions: {
-				waiting: `Có ai chờ ${anh} không`,
-				channel: "Thuộc kênh nào",
-				request: "Thuộc việc đang mở nào",
-				urgent: "Có gấp không",
-				settled: "Việc đã xong chưa",
-				tell: "Thay đổi có đáng báo không",
-				done: "Đã canh xong chưa",
-				secret: "Ghi nhớ có chứa mật khẩu không",
-			},
 		},
 		connections: {
 			note: `Những dịch vụ ${assistant} làm việc cùng. Mỗi dịch vụ nối được nhiều tài khoản, ví dụ một cho công ty và một của riêng ${anh}.`,

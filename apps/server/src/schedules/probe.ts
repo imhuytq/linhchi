@@ -1,6 +1,6 @@
 import { lineDiff } from "../diff.ts";
 import type { Classify } from "../engine/ask.ts";
-import { compared, type Decider, sureOf } from "../engine/decider.ts";
+import { type Decider, sureOf } from "../engine/decider.ts";
 import { say } from "../i18n/say.ts";
 import { errorKind, log } from "../log.ts";
 import { languageName, role } from "../persona.ts";
@@ -83,28 +83,10 @@ export class Probes {
 
 	/** Whether a change matters, and what to say about it. A decision model may only rule it out: the rest needs words. */
 	async #judge(s: Schedule, before: string, found: string, now: Date): Promise<Record<string, unknown>> {
-		const { decider } = this.#o;
-		const deciding = decider.mode === "off" ? undefined : this.#decide(s, before, found);
-		const decided = decider.mode === "on" ? await deciding : undefined;
-		if (decided?.tell === false && decided.done === false) {
-			await decider.record("check", [{ question: "skip", said: true, sure: true, agreed: null }]);
-			return { tell: false, text: "", done: false };
-		}
+		const decided = this.#o.decider.mode === "on" ? await this.#decide(s, before, found) : undefined;
+		if (decided?.tell === false && decided.done === false) return { tell: false, text: "", done: false };
 		const answer = jsonIn(await this.#o.ask(probePrompt(), request(s, before, found, now)));
 		if (typeof answer.tell !== "boolean") throw new Error("Unreadable answer");
-		if (decider.mode === "try") {
-			const done = s.until !== null && answer.done === true;
-			const tell = answer.tell || done;
-			void deciding?.then((d) => {
-				if (!d) return;
-				const skip = d.tell === false && d.done === false;
-				return decider.record("check", [
-					{ question: "skip", said: skip, sure: true, agreed: skip ? !tell : null },
-					compared("tell", d.tell, answer.tell),
-					...(s.until ? [compared("done", d.done, done)] : []),
-				]);
-			});
-		}
 		return answer;
 	}
 

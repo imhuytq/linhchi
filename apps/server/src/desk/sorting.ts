@@ -1,13 +1,5 @@
 import type { JsonObject } from "@earendil-works/pi-ai";
-import {
-	type Answers,
-	choiceOf,
-	compared,
-	type Decider,
-	type Outcome,
-	type Questions,
-	sureOf,
-} from "../engine/decider.ts";
+import { type Answers, choiceOf, type Decider, type Questions, sureOf } from "../engine/decider.ts";
 import type { Matter, TriageInput } from "./triage.ts";
 
 /**
@@ -183,20 +175,4 @@ export function settle(matters: Matter[], s: Sorted): Matter[] {
 			...(s.request ? { request: s.request, settled: s.settled ?? m.settled } : {}),
 		},
 	];
-}
-
-/** `recorded`: whether anything came of the messages in the end. */
-export function compare(s: Sorted, matters: Matter[], recorded: boolean): Outcome[] {
-	const outcomes: Outcome[] = [{ question: "skip", said: s.skip, sure: true, agreed: s.skip ? !recorded : null }];
-	const real = matters.filter((m) => m.fit !== "skip");
-	const [m] = real;
-	if (!m || real.length > 1) return outcomes;
-	outcomes.push(
-		compared("waiting", s.waiting, m.waiting),
-		compared("channel", s.topic, m.fit === "old" ? (m.topic ?? null) : null),
-		compared("request", s.request, m.request ?? null),
-	);
-	if (m.waiting) outcomes.push(compared("urgent", s.urgent, m.urgent));
-	if (m.request && s.request === m.request) outcomes.push(compared("settled", s.settled, m.settled));
-	return outcomes;
 }

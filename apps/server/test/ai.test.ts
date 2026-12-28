@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { afterEach, beforeEach, mock, test } from "node:test";
 import { Vault } from "../src/accounts/vault.ts";
 import { Ai, BadChoice } from "../src/engine/ai.ts";
-import { Decisions } from "../src/engine/decider.ts";
 import { Spending } from "../src/spending.ts";
 import { database } from "./helpers.ts";
 
@@ -78,7 +77,6 @@ const open = () =>
 		store: base.store,
 		vault: new Vault(secrets),
 		spending: new Spending(base.db),
-		decisions: new Decisions(base.db),
 		usual: { provider: "anthropic", model: "claude-sonnet-5-6" },
 	});
 
@@ -126,7 +124,7 @@ test("a choice counts only once it was tried, survives a restart, and never show
 		part: "decider" as const,
 		provider: "cloudflare-workers-ai",
 		model: "@cf/cloudflare/clef-2",
-		mode: "try" as const,
+		mode: "on" as const,
 	};
 	const wrong = (change: object) =>
 		ai.change({ ...clef, ...change }).then(
@@ -151,7 +149,7 @@ test("a choice counts only once it was tried, survives a restart, and never show
 	const file = join(secrets, "cloudflare-api-token");
 	assert.deepEqual([readFileSync(file, "utf8"), statSync(file).mode & 0o777], [`${KEY}\n`, 0o600]);
 	const again = await open();
-	assert.equal(again.mode, "try");
+	assert.equal(again.mode, "on");
 	const info = await again.info();
 	assert.ok(!JSON.stringify(info).includes(KEY));
 	assert.deepEqual(info.decider, { provider: clef.provider, model: clef.model });
@@ -224,12 +222,14 @@ test("what is too long for the model is not sent, as it might be cut off without
 	assert.equal(calls.length, before);
 });
 
-test("the comparison counts what was sure and what the model that writes said too", async () => {
-	const decisions = new Decisions(base.db);
-	const row = (sure: boolean, agreed: boolean | null) => ({ question: "waiting", said: true, sure, agreed });
-	await decisions.add("m", "requests", [row(true, true), row(true, false), row(false, null)]);
-	await decisions.add("other", "requests", [row(true, true)]);
-	assert.deepEqual(await decisions.summary("m"), [
-		{ purpose: "requests", question: "waiting", total: 3, yes: 3, compared: 2, right: 1 },
-	]);
+test("who only tried a decision model out has it off now, and keeps the choice", async () => {
+	await new Vault(secrets).setKey("typesafe-api-key", KEY);
+	const decider = { provider: "typesafe", model: "jev-latest" };
+	await base.store.setSetting("models", { decider, mode: "try" });
+	const ai = await open();
+	assert.deepEqual([ai.mode, ai.info().decider], ["off", decider]);
+	await ai.change({ part: "decider", ...decider });
+	assert.equal(ai.mode, "off", "only the owner turns it on");
+	await ai.change({ part: "decider", ...decider, mode: "on" });
+	assert.equal(ai.mode, "on");
 });
