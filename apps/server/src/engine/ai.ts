@@ -210,7 +210,13 @@ export class Ai implements Decider {
 	async info(): Promise<ModelsInfo> {
 		const model = this.#decider;
 		const options = (found: readonly (Writer | DecisionModel)[]): ModelOption[] =>
-			found.map(({ id, name, cost }) => ({ id, name, input: cost.input, output: cost.output }));
+			found.map((m) => ({
+				id: m.id,
+				name: m.name,
+				input: m.cost.input,
+				output: m.cost.output,
+				context: m.contextWindow,
+			}));
 		return {
 			providers: PROVIDERS.map((p) => ({
 				id: p.id,

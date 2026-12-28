@@ -195,6 +195,8 @@ export interface ModelOption {
 	/** USD for a million tokens, by list price; 0 when it is free or not known. */
 	input: number;
 	output: number;
+	/** How many tokens it takes in at once. */
+	context: number;
 }
 /** The two models the owner chose, and what there is to choose from. */
 export interface ModelsInfo {

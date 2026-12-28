@@ -1,8 +1,7 @@
 import { type FormEvent, useState } from "react";
 import { toast } from "sonner";
-import { Choices, Field, Find, Pick, Save, useSave } from "@/components/form";
+import { Choices, Field, Find, Pick, Rows, Save, useSave } from "@/components/form";
 import { Card, CardContent } from "@/components/ui/card";
-import { FieldGroup } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { say, speak } from "@/i18n/say";
@@ -40,86 +39,82 @@ export function ProfileForm({ profile }: { profile: ProfileInfo }) {
 		<Card>
 			<CardContent>
 				<form onSubmit={submit}>
-					<FieldGroup>
-						<div className="grid gap-4 sm:grid-cols-2">
-							<Pick
-								label={words.language}
-								value={p.language}
-								all={[
-									{ value: "vi", label: "Tiếng Việt" },
-									{ value: "en", label: "English" },
-								]}
-								onChange={(language) => set({ language })}
-							/>
-							<Find
-								free
-								label={words.timeZone}
-								value={p.timeZone}
-								all={ZONES.map((z) => ({ value: z, label: z }))}
-								onChange={(timeZone) => set({ timeZone })}
-							/>
-							{text("assistant", words.assistant)}
-							{text("owner", words.owner)}
-							{p.language === "vi" && (
-								<>
-									<Field label={words.self}>
-										{(id) => (
-											<Input
-												id={id}
-												value={p.calls.self}
-												onChange={(e) => set({ calls: { ...p.calls, self: e.target.value } })}
-											/>
-										)}
-									</Field>
-									<Field label={words.calls}>
-										{(id) => (
-											<Input
-												id={id}
-												value={p.calls.owner}
-												onChange={(e) => set({ calls: { ...p.calls, owner: e.target.value } })}
-											/>
-										)}
-									</Field>
-								</>
-							)}
-							<Pick
-								label={words.disturb}
-								hint={words.disturbHint}
-								value={always ? "always" : "hours"}
-								all={[
-									{ value: "always", label: words.always },
-									{ value: "hours", label: words.onlyHours },
-								]}
-								onChange={(when) => set(when === "always" ? ALWAYS : HOURS)}
-							/>
-						</div>
+					<Rows>
+						<Pick
+							label={words.language}
+							value={p.language}
+							all={[
+								{ value: "vi", label: "Tiếng Việt" },
+								{ value: "en", label: "English" },
+							]}
+							onChange={(language) => set({ language })}
+						/>
+						<Find
+							free
+							label={words.timeZone}
+							value={p.timeZone}
+							all={ZONES.map((z) => ({ value: z, label: z }))}
+							onChange={(timeZone) => set({ timeZone })}
+						/>
+						{text("assistant", words.assistant)}
+						{text("owner", words.owner)}
+						{p.language === "vi" && (
+							<>
+								<Field label={words.self}>
+									{(id) => (
+										<Input
+											id={id}
+											value={p.calls.self}
+											onChange={(e) => set({ calls: { ...p.calls, self: e.target.value } })}
+										/>
+									)}
+								</Field>
+								<Field label={words.calls}>
+									{(id) => (
+										<Input
+											id={id}
+											value={p.calls.owner}
+											onChange={(e) => set({ calls: { ...p.calls, owner: e.target.value } })}
+										/>
+									)}
+								</Field>
+							</>
+						)}
+						<Pick
+							label={words.disturb}
+							hint={words.disturbHint}
+							value={always ? "always" : "hours"}
+							all={[
+								{ value: "always", label: words.always },
+								{ value: "hours", label: words.onlyHours },
+							]}
+							onChange={(when) => set(when === "always" ? ALWAYS : HOURS)}
+						/>
 						{!always && (
 							<>
-								<div className="grid gap-4 sm:grid-cols-2">
-									<Field label={words.opens}>
-										{(id) => (
-											<Input
-												id={id}
-												type="time"
-												required
-												value={p.opens}
-												onChange={(e) => set({ opens: e.target.value })}
-											/>
-										)}
-									</Field>
-									<Field label={words.closes}>
-										{(id) => (
-											<Input
-												id={id}
-												type="time"
-												required
-												// The end of the day has no time of its own in such a field.
-												value={p.closes === "24:00" ? "00:00" : p.closes}
-												onChange={(e) => set({ closes: e.target.value === "00:00" ? "24:00" : e.target.value })}
-											/>
-										)}
-									</Field>
-								</div>
+								<Field label={words.opens}>
+									{(id) => (
+										<Input
+											id={id}
+											type="time"
+											required
+											value={p.opens}
+											onChange={(e) => set({ opens: e.target.value })}
+										/>
+									)}
+								</Field>
+								<Field label={words.closes}>
+									{(id) => (
+										<Input
+											id={id}
+											type="time"
+											required
+											// The end of the day has no time of its own in such a field.
+											value={p.closes === "24:00" ? "00:00" : p.closes}
+											onChange={(e) => set({ closes: e.target.value === "00:00" ? "24:00" : e.target.value })}
+										/>
+									)}
+								</Field>
 								<Choices
 									label={words.workdays}
 									all={WEEK.map((d) => ({ value: d, label: say().weekdays[d]! }))}
@@ -134,7 +129,7 @@ export function ProfileForm({ profile }: { profile: ProfileInfo }) {
 							)}
 						</Field>
 						<Save busy={busy} />
-					</FieldGroup>
+					</Rows>
 				</form>
 			</CardContent>
 		</Card>

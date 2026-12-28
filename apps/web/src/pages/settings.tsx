@@ -1,19 +1,18 @@
 import { useSearchParams } from "react-router";
-import { ModelForm } from "@/components/models-form";
+import { ModelsForm } from "@/components/models-form";
 import { Page, Problem } from "@/components/page";
 import { ProfileForm } from "@/components/profile-form";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { say } from "@/i18n/say";
 import { useModels, useProfile, useSettings } from "@/lib/data";
 
-const TABS = ["profile", "writer", "decider"] as const;
+const TABS = ["profile", "models"] as const;
 
 export function SettingsPage() {
 	const { data, isError, refetch } = useSettings();
 	const profile = useProfile();
 	const models = useModels();
 	const [params, setParams] = useSearchParams();
-	const names = { profile: say().settings.profile, writer: say().models.writer, decider: say().models.decider };
 	// Kept while another tab is open, so that nothing typed is lost.
 	const kept = { shouldForceMount: true, className: "data-inert:hidden" };
 	return (
@@ -30,7 +29,7 @@ export function SettingsPage() {
 					<TabsList aria-label={say().nav.settings}>
 						{TABS.map((tab) => (
 							<TabsTrigger key={tab} id={tab} className="px-3">
-								{names[tab]}
+								{say().settings[tab]}
 							</TabsTrigger>
 						))}
 					</TabsList>
@@ -38,11 +37,9 @@ export function SettingsPage() {
 				<TabsContent id="profile" {...kept}>
 					{profile.data && <ProfileForm profile={profile.data} />}
 				</TabsContent>
-				{(["writer", "decider"] as const).map((part) => (
-					<TabsContent key={part} id={part} {...kept}>
-						{models.data && <ModelForm part={part} info={models.data} />}
-					</TabsContent>
-				))}
+				<TabsContent id="models" {...kept}>
+					{models.data && <ModelsForm info={models.data} />}
+				</TabsContent>
 			</Tabs>
 		</Page>
 	);

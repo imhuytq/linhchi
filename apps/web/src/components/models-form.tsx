@@ -1,22 +1,100 @@
 import { type FormEvent, useState } from "react";
-import { Field, Find, Pick, Save, useSave } from "@/components/form";
+import { Autocomplete, useFilter } from "react-aria-components";
+import { Field, Pick, Rows, Save, useSave } from "@/components/form";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { FieldDescription, FieldGroup } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Item, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item";
+import {
+	Select,
+	SelectEmpty,
+	SelectGroup,
+	SelectInput,
+	SelectItem,
+	SelectList,
+	SelectPopover,
+	SelectTrigger,
+	SelectValue,
+} from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { say } from "@/i18n/say";
+import { locale, say } from "@/i18n/say";
 import type { ModelOption, ModelsInfo } from "@/lib/data";
 
 type Part = "writer" | "decider";
 type Mode = ModelsInfo["mode"];
 
-const price = ({ input, output }: ModelOption, part: Part) => {
-	const words = say().models;
-	return input > 0 ? (part === "writer" ? words.prices(input, output) : words.price(input)) : undefined;
+const about = ({ input, output, context }: ModelOption, part: Part) => {
+	const { language, words } = locale();
+	const tokens = new Intl.NumberFormat(language === "vi" ? "en" : language, { notation: "compact" });
+	return [
+		// Models that only decide have no price for what they write.
+		input > 0 && (part === "writer" ? words.models.prices(input, output) : words.models.price(input)),
+		context > 0 && words.models.context(tokens.format(context)),
+	]
+		.filter(Boolean)
+		.join(" · ");
 };
 
+/** One of the models of a service, found by typing. Each has its name and, below, what it costs and takes in. */
+function PickModel({
+	part,
+	value,
+	all,
+	onChange,
+}: {
+	part: Part;
+	value: string;
+	all: ModelOption[];
+	onChange: (id: string) => void;
+}) {
+	const words = say().models;
+	const { contains } = useFilter({ sensitivity: "base" });
+	return (
+		<Field label={words.model} hint={words.modelHint}>
+			{(id) => (
+				<Select
+					aria-label={words.model}
+					className="w-full"
+					value={value}
+					onChange={(key) => key !== null && onChange(String(key))}
+				>
+					<SelectTrigger id={id} className="data-[size=default]:h-auto">
+						<SelectValue />
+					</SelectTrigger>
+					<Autocomplete filter={contains}>
+						<SelectPopover className="flex flex-col">
+							<SelectInput aria-label={words.find} />
+							<SelectList renderEmptyState={() => <SelectEmpty>{say().nothingFound}</SelectEmpty>}>
+								<SelectGroup aria-label={words.model}>
+									{all.map((m) => (
+										<SelectItem key={m.id} id={m.id} textValue={m.name || m.id}>
+											<Item size="xs" className="p-0">
+												<ItemContent>
+													<ItemTitle>{m.name || m.id}</ItemTitle>
+													<ItemDescription>{about(m, part)}</ItemDescription>
+												</ItemContent>
+											</Item>
+										</SelectItem>
+									))}
+								</SelectGroup>
+							</SelectList>
+						</SelectPopover>
+					</Autocomplete>
+				</Select>
+			)}
+		</Field>
+	);
+}
+
+export const ModelsForm = ({ info }: { info: ModelsInfo }) => (
+	<div className="flex flex-col gap-4">
+		<ModelForm part="writer" info={info} />
+		<ModelForm part="decider" info={info} />
+		{info.decider && (info.mode !== "off" || info.compared.length > 0) && <Compared rows={info.compared} />}
+	</div>
+);
+
 /** Chooses the model for one part. The server tries it out before it takes it over. */
-export function ModelForm({ part, info }: { part: Part; info: ModelsInfo }) {
+function ModelForm({ part, info }: { part: Part; info: ModelsInfo }) {
 	const words = say().models;
 	const { save, busy } = useSave();
 	const options = part === "writer" ? ("writers" as const) : ("deciders" as const);
@@ -27,7 +105,6 @@ export function ModelForm({ part, info }: { part: Part; info: ModelsInfo }) {
 	const [account, setAccount] = useState("");
 	const [mode, setMode] = useState<Mode>(info.mode);
 	const from = providers.find((p) => p.id === provider) ?? providers[0]!;
-	const chosenModel = from[options].find((m) => m.id === model);
 	const off = part === "decider" && mode === "off";
 	const submit = (event: FormEvent) => {
 		event.preventDefault();
@@ -35,83 +112,78 @@ export function ModelForm({ part, info }: { part: Part; info: ModelsInfo }) {
 		save("/models", body, () => setKey(""), say().saved);
 	};
 	return (
-		<div className="flex flex-col gap-4">
-			<Card>
-				<CardHeader>
-					<CardDescription>{part === "writer" ? words.writerNote : words.deciderNote}</CardDescription>
-				</CardHeader>
-				<CardContent>
-					<form onSubmit={submit}>
-						<FieldGroup>
-							{part === "decider" && (
+		<Card>
+			<CardHeader>
+				<CardTitle>{words[part]}</CardTitle>
+				<CardDescription>{part === "writer" ? words.writerNote : words.deciderNote}</CardDescription>
+			</CardHeader>
+			<CardContent>
+				<form onSubmit={submit}>
+					<Rows>
+						{part === "decider" && (
+							<Pick
+								label={words.use}
+								hint={words.modeHints[mode]}
+								value={mode}
+								all={(["off", "try", "on"] as const).map((m) => ({ value: m, label: words.modes[m] }))}
+								onChange={setMode}
+							/>
+						)}
+						{!off && (
+							<>
 								<Pick
-									label={words.use}
-									hint={words.modeHints[mode]}
-									value={mode}
-									all={(["off", "try", "on"] as const).map((m) => ({ value: m, label: words.modes[m] }))}
-									onChange={setMode}
+									label={words.provider}
+									hint={part === "decider" ? words.sent(from.title) : undefined}
+									value={provider}
+									all={providers.map((p) => ({ value: p.id, label: p.title }))}
+									onChange={(id) => {
+										const next = providers.find((p) => p.id === id)!;
+										setChoice({ provider: next.id, model: next[options][0]!.id });
+										setKey("");
+										setAccount("");
+									}}
 								/>
-							)}
-							{!off && (
-								<>
-									<Pick
-										label={words.provider}
-										value={provider}
-										all={providers.map((p) => ({ value: p.id, label: p.title }))}
-										onChange={(id) => {
-											const next = providers.find((p) => p.id === id)!;
-											setChoice({ provider: next.id, model: next[options][0]!.id });
-											setKey("");
-											setAccount("");
-										}}
-									/>
-									<Find
-										// The list belongs to the provider.
-										key={provider}
-										label={words.model}
-										hint={chosenModel && price(chosenModel, part)}
-										value={model}
-										all={from[options].map((m) => ({ value: m.id, label: m.name || m.id }))}
-										onChange={(id) => setChoice({ provider, model: id })}
-									/>
-									<Field label={words.key(from.title)}>
+								<PickModel
+									// The list belongs to the provider.
+									key={provider}
+									part={part}
+									value={model}
+									all={from[options]}
+									onChange={(id) => setChoice({ provider, model: id })}
+								/>
+								<Field label={words.key(from.title)}>
+									{(id) => (
+										<Input
+											id={id}
+											type="password"
+											autoComplete="off"
+											value={key}
+											required={!from.hasKey}
+											placeholder={from.hasKey ? words.stored : ""}
+											onChange={(e) => setKey(e.target.value)}
+										/>
+									)}
+								</Field>
+								{from.account !== null && (
+									<Field label={words.account}>
 										{(id) => (
 											<Input
 												id={id}
-												type="password"
 												autoComplete="off"
-												value={key}
-												required={!from.hasKey}
-												placeholder={from.hasKey ? words.stored : ""}
-												onChange={(e) => setKey(e.target.value)}
+												value={account || from.account || ""}
+												required
+												onChange={(e) => setAccount(e.target.value)}
 											/>
 										)}
 									</Field>
-									{from.account !== null && (
-										<Field label={words.account}>
-											{(id) => (
-												<Input
-													id={id}
-													autoComplete="off"
-													value={account || from.account || ""}
-													required
-													onChange={(e) => setAccount(e.target.value)}
-												/>
-											)}
-										</Field>
-									)}
-									{part === "decider" && <FieldDescription>{words.sent(from.title)}</FieldDescription>}
-								</>
-							)}
-							<Save busy={busy}>{busy && !off ? words.trying : undefined}</Save>
-						</FieldGroup>
-					</form>
-				</CardContent>
-			</Card>
-			{part === "decider" && info.decider && (info.mode !== "off" || info.compared.length > 0) && (
-				<Compared rows={info.compared} />
-			)}
-		</div>
+								)}
+							</>
+						)}
+						<Save busy={busy}>{busy && !off ? words.trying : undefined}</Save>
+					</Rows>
+				</form>
+			</CardContent>
+		</Card>
 	);
 }
 

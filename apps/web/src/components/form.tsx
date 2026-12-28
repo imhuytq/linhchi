@@ -1,4 +1,4 @@
-import { type ReactNode, useId, useState } from "react";
+import { createContext, type ReactNode, useContext, useId, useState } from "react";
 import type { Key } from "react-aria-components";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -10,7 +10,14 @@ import {
 	ComboboxItem,
 	ComboboxList,
 } from "@/components/ui/combobox";
-import { Field as FieldBox, FieldDescription, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
+import {
+	Field as FieldBox,
+	FieldContent,
+	FieldDescription,
+	FieldGroup,
+	FieldLabel,
+	FieldTitle,
+} from "@/components/ui/field";
 import {
 	Select,
 	SelectContent,
@@ -49,22 +56,49 @@ export function useSave() {
 	};
 }
 
-/** `children` gets the id that ties the label to its input. */
+const InRows = createContext(false);
+/** Fields in two columns where there is room: what each one is about, and next to it its input. */
+export const Rows = ({ children }: { children: ReactNode }) => (
+	<InRows value={true}>
+		<FieldGroup>{children}</FieldGroup>
+	</InRows>
+);
+
+/** `children` gets the id that ties the label to its input. With `several` there is more than one, each with its own name. */
 export function Field({
 	label,
 	hint,
+	several = false,
 	children,
 }: {
 	label: string;
 	hint?: string | undefined;
+	several?: boolean;
 	children: (id: string) => ReactNode;
 }) {
 	const id = useId();
+	const inRows = useContext(InRows);
+	const name = several ? <FieldTitle>{label}</FieldTitle> : <FieldLabel htmlFor={id}>{label}</FieldLabel>;
+	const about = hint && <FieldDescription>{hint}</FieldDescription>;
+	if (!inRows)
+		return (
+			<FieldBox className="min-w-0">
+				{name}
+				{children(id)}
+				{about}
+			</FieldBox>
+		);
 	return (
-		<FieldBox className="min-w-0">
-			<FieldLabel htmlFor={id}>{label}</FieldLabel>
-			{children(id)}
-			{hint && <FieldDescription>{hint}</FieldDescription>}
+		<FieldBox orientation="responsive" className="min-w-0 @md/field-group:gap-6">
+			{about ? (
+				<FieldContent>
+					{name}
+					{about}
+				</FieldContent>
+			) : (
+				name
+			)}
+			<div className="min-w-0 @md/field-group:shrink-0 @md/field-group:basis-1/2">{children(id)}</div>
 		</FieldBox>
 	);
 }
@@ -120,7 +154,7 @@ export function BarePick<T extends string>({
 	);
 }
 
-/** One of a few choices, with its label above it. */
+/** One of a few choices, with its label. */
 export const Pick = <T extends string>({ hint, ...props }: PickProps<T> & { hint?: string | undefined }) => (
 	<Field label={props.label} hint={hint}>
 		{(id) => <BarePick id={id} {...props} />}
@@ -182,24 +216,25 @@ export function Choices<T extends string | number>({
 	onChange: (chosen: T[]) => void;
 }) {
 	return (
-		<FieldSet className="gap-0">
-			<FieldLegend variant="label">{label}</FieldLegend>
-			<ToggleGroup
-				aria-label={label}
-				className="flex-wrap"
-				variant="outline"
-				size="sm"
-				selectionMode="multiple"
-				selectedKeys={chosen}
-				onSelectionChange={(keys) => onChange([...keys] as T[])}
-			>
-				{all.map(({ value, label: name }) => (
-					<ToggleGroupItem key={value} id={value}>
-						{name}
-					</ToggleGroupItem>
-				))}
-			</ToggleGroup>
-		</FieldSet>
+		<Field label={label} several>
+			{() => (
+				<ToggleGroup
+					aria-label={label}
+					className="flex-wrap"
+					variant="outline"
+					size="sm"
+					selectionMode="multiple"
+					selectedKeys={chosen}
+					onSelectionChange={(keys) => onChange([...keys] as T[])}
+				>
+					{all.map(({ value, label: name }) => (
+						<ToggleGroupItem key={value} id={value}>
+							{name}
+						</ToggleGroupItem>
+					))}
+				</ToggleGroup>
+			)}
+		</Field>
 	);
 }
 
